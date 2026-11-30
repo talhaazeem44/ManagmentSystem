@@ -98,9 +98,11 @@ export async function GET(request: NextRequest) {
             AdvanceBooking.find({ 'payments.date': { $gte: filterStartDate, $lt: filterEndDate } }).lean(),
             // All delivered advance bookings that consumed an inventory bike — needed for all-time model breakdown
             AdvanceBooking.find({ status: 'DELIVERED', bikeId: { $exists: true, $ne: null } }).populate('bikeId').lean(),
-            // Advance bookings delivered within this date range (by updatedAt) — captures bookings whose
+            // Advance bookings delivered within this date range (by deliveredAt) — captures bookings whose
             // original booking date is outside the range but were delivered/fulfilled in it.
-            AdvanceBooking.find({ status: 'DELIVERED', bikeId: { $exists: true, $ne: null }, updatedAt: { $gte: filterStartDate, $lt: filterEndDate } }).populate('bikeId').lean(),
+            // NOTE: We intentionally use `deliveredAt` (not `updatedAt`) — `updatedAt` changes every time a
+            // payment is added, which would re-count the bike as sold again on the payment day.
+            AdvanceBooking.find({ status: 'DELIVERED', bikeId: { $exists: true, $ne: null }, deliveredAt: { $gte: filterStartDate, $lt: filterEndDate } }).populate('bikeId').lean(),
             // Manual cash top-ups (bank-transferred money later withdrawn as physical cash)
             CashTopUp.find({ date: { $gte: filterStartDate, $lt: filterEndDate } }).lean(),
         ]);

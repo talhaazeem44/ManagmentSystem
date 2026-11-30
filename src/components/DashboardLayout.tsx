@@ -39,6 +39,7 @@ export default function DashboardLayout({
         { href: '/workshop/tracker', label: 'W. Cash', icon: '💵' },
         { href: '/workshop/credit', label: 'W. Credit', icon: '💳' },
         { href: '/workshop/claims', label: 'Claims', icon: '🛡️' },
+        { href: '/workshop/item-search', label: 'Item Search', icon: '🔍' },
     ];
 
     const adminNavItems = [
