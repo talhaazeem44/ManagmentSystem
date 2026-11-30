@@ -79,6 +79,12 @@ export default function WorkshopPage() {
     const [editSuggestions, setEditSuggestions] = useState<StockItem[]>([]);
     const [savingEdit, setSavingEdit] = useState(false);
 
+    // History date-range filter + text search
+    const [historyFrom, setHistoryFrom] = useState('');
+    const [historyTo, setHistoryTo] = useState('');
+    const [historySearch, setHistorySearch] = useState('');
+    const [historyFiltered, setHistoryFiltered] = useState(false);
+
     useEffect(() => {
         fetchHistory();
         fetchStock();
@@ -126,9 +132,13 @@ export default function WorkshopPage() {
         }
     };
 
-    const fetchHistory = async () => {
+    const fetchHistory = async (from?: string, to?: string) => {
         try {
-            const res = await fetch('/api/workshop');
+            const params = new URLSearchParams();
+            if (from) params.set('from', from);
+            if (to) params.set('to', to);
+            const qs = params.toString();
+            const res = await fetch(`/api/workshop${qs ? `?${qs}` : ''}`);
             if (res.ok) setHistory(await res.json());
         } catch { }
     };
@@ -636,7 +646,7 @@ export default function WorkshopPage() {
 
                     {/* History */}
                     <div className="card">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                             <h2 style={{ fontSize: '1.25rem', fontWeight: 600 }}>Recent Workshop History</h2>
                             <div style={{ display: 'flex', gap: '0.5rem' }}>
                                 <a href="/workshop/credit" className="btn btn-secondary" style={{ fontSize: '0.8rem', padding: '0.4rem 0.8rem' }}>
@@ -647,11 +657,71 @@ export default function WorkshopPage() {
                                 </a>
                             </div>
                         </div>
+
+                        {/* Date Filter Row */}
+                        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                            <div style={{ minWidth: '130px' }}>
+                                <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', marginBottom: '0.2rem', fontWeight: 600 }}>From</div>
+                                <input type="date" className="input" style={{ fontSize: '0.82rem', padding: '0.4rem 0.5rem' }}
+                                    value={historyFrom} onChange={e => setHistoryFrom(e.target.value)} />
+                            </div>
+                            <div style={{ minWidth: '130px' }}>
+                                <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', marginBottom: '0.2rem', fontWeight: 600 }}>To</div>
+                                <input type="date" className="input" style={{ fontSize: '0.82rem', padding: '0.4rem 0.5rem' }}
+                                    value={historyTo} onChange={e => setHistoryTo(e.target.value)} />
+                            </div>
+                            <button className="btn btn-primary" style={{ fontSize: '0.82rem', padding: '0.45rem 1rem' }}
+                                disabled={!historyFrom && !historyTo}
+                                onClick={() => { fetchHistory(historyFrom, historyTo); setHistoryFiltered(true); }}>
+                                🔍 Filter
+                            </button>
+                            {historyFiltered && (
+                                <button className="btn btn-secondary" style={{ fontSize: '0.82rem', padding: '0.45rem 1rem' }}
+                                    onClick={() => { setHistoryFrom(''); setHistoryTo(''); setHistorySearch(''); setHistoryFiltered(false); fetchHistory(); }}>
+                                    ✕ Clear
+                                </button>
+                            )}
+                        </div>
+
+                        {/* Text Search */}
+                        <input className="input" placeholder="Search by customer, bike #, mechanic, service, or part/item (e.g. helmet)..."
+                            value={historySearch} onChange={e => setHistorySearch(e.target.value)}
+                            style={{ marginBottom: '0.75rem', fontSize: '0.85rem' }} />
+
+                        {(historyFiltered || historySearch.trim()) && (
+                            <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginBottom: '0.75rem' }}>
+                                Showing <strong style={{ color: 'var(--color-text)' }}>{(() => {
+                                    const q = historySearch.trim().toLowerCase();
+                                    const list = q ? history.filter(r =>
+                                        r.customerName.toLowerCase().includes(q) ||
+                                        (r.bikeNumber || '').toLowerCase().includes(q) ||
+                                        (r.mechanicName || '').toLowerCase().includes(q) ||
+                                        (r.serviceType || '').toLowerCase().includes(q) ||
+                                        (r.items || []).some(i => i.name.toLowerCase().includes(q))
+                                    ) : history;
+                                    return list.length;
+                                })()}</strong> bill(s)
+                                {historyFrom && <> from <strong>{historyFrom}</strong></>}
+                                {historyTo && <> to <strong>{historyTo}</strong></>}
+                                {historySearch.trim() && <> matching &quot;<strong>{historySearch.trim()}</strong>&quot;</>}
+                            </div>
+                        )}
+
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', maxHeight: '700px', overflowY: 'auto' }}>
                             {history.length === 0 && (
                                 <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>No records yet.</div>
                             )}
-                            {history.map(record => (
+                            {(historySearch.trim()
+                                ? history.filter(r => {
+                                    const q = historySearch.trim().toLowerCase();
+                                    return r.customerName.toLowerCase().includes(q) ||
+                                        (r.bikeNumber || '').toLowerCase().includes(q) ||
+                                        (r.mechanicName || '').toLowerCase().includes(q) ||
+                                        (r.serviceType || '').toLowerCase().includes(q) ||
+                                        (r.items || []).some(i => i.name.toLowerCase().includes(q));
+                                })
+                                : history
+                            ).map(record => (
                                 <React.Fragment key={record._id}>
                                 <div style={{ padding: '0.75rem 1rem', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-lg)', background: 'var(--color-bg-elevated)', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', justifyContent: 'space-between' }}>
                                     <div style={{ flex: '1 1 180px' }}>
@@ -659,11 +729,34 @@ export default function WorkshopPage() {
                                             <strong style={{ fontSize: '0.9rem' }}>{record.customerName}</strong>
                                             <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{record.bikeNumber}</span>
                                         </div>
-                                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                                            <span>{new Date(record.date).toLocaleDateString()}</span>
+                                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                                            <span>📅 {new Date(record.date).toLocaleDateString()} 🕒 {new Date(record.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                                             <span>· {record.serviceType}{record.items?.length > 0 ? ` + ${record.items.length} part(s)` : ''}</span>
+                                            {record.mechanicName && <span>· 🔧 {record.mechanicName}</span>}
                                         </div>
-                                        <div style={{ fontSize: '0.8rem', marginTop: '0.2rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+                                        {record.items && record.items.length > 0 && (
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.35rem' }}>
+                                                {record.items.map((it, idx) => (
+                                                    <span key={idx} style={{
+                                                        fontSize: '0.72rem',
+                                                        padding: '1px 6px',
+                                                        borderRadius: '4px',
+                                                        background: historySearch.trim() && it.name.toLowerCase().includes(historySearch.trim().toLowerCase())
+                                                            ? 'rgba(245, 158, 11, 0.25)'
+                                                            : 'rgba(255, 255, 255, 0.06)',
+                                                        border: historySearch.trim() && it.name.toLowerCase().includes(historySearch.trim().toLowerCase())
+                                                            ? '1px solid #f59e0b'
+                                                            : '1px solid var(--color-border)',
+                                                        color: historySearch.trim() && it.name.toLowerCase().includes(historySearch.trim().toLowerCase())
+                                                            ? '#fbbf24'
+                                                            : 'inherit'
+                                                    }}>
+                                                        📦 {it.name} × {it.quantity} (Rs. {it.customerPrice.toLocaleString()})
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        )}
+                                        <div style={{ fontSize: '0.8rem', marginTop: '0.3rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
                                             <span style={{ fontWeight: 700 }}>Rs. {(record.totalAmount ?? record.serviceCharges ?? 0).toLocaleString()}</span>
                                             <span style={{ color: 'var(--color-success)', fontWeight: 600 }}>Margin: Rs. {(record.margin ?? 0).toLocaleString()}</span>
                                             <span style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>

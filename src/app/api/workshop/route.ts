@@ -7,11 +7,29 @@ export async function GET(request: NextRequest) {
     try {
         await dbConnect();
         const { searchParams } = new URL(request.url);
-        const limit = parseInt(searchParams.get('limit') || '50');
         const paymentMode = searchParams.get('paymentMode');
+        const from = searchParams.get('from');
+        const to = searchParams.get('to');
+
+        // When a date range is supplied, raise the cap so users can see all matching
+        // bills instead of being silently truncated at 50.
+        const limit = parseInt(searchParams.get('limit') || (from || to ? '500' : '50'));
 
         const filter: any = {};
         if (paymentMode) filter.paymentMode = paymentMode;
+
+        if (from || to) {
+            filter.date = {};
+            if (from) filter.date.$gte = new Date(from);
+            if (to) {
+                // "to" comes from an <input type="date"> as YYYY-MM-DD (midnight UTC).
+                // Push it to the end of that day so bills created any time on the "to" day
+                // are included.
+                const endOfDay = new Date(to);
+                endOfDay.setUTCHours(23, 59, 59, 999);
+                filter.date.$lte = endOfDay;
+            }
+        }
 
         const services = await ServiceSale.find(filter)
             .sort({ date: -1 })
@@ -23,6 +41,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ message: error.message }, { status: 500 });
     }
 }
+
 
 export async function POST(request: NextRequest) {
     try {
