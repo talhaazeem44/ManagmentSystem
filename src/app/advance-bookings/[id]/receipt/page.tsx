@@ -4,6 +4,8 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Image from 'next/image';
 import DashboardLayout from '@/components/DashboardLayout';
+import Toast from '@/components/Toast';
+import { useToast } from '@/hooks/useToast';
 import styles from './receipt.module.css';
 import saleStyles from '../../../sales/[id]/receipt.module.css';
 import { BIKE_STANDARD_PRICES, RECEIPT_COLOURS, guessReceiptColour } from '@/lib/constants';
@@ -76,9 +78,14 @@ const MODELS = ['CD70', 'DREAM', 'PRIDOR', 'CG 125', 'CG125S.SE', 'CB125F.SE', '
 
 export default function AdvanceBookingReceiptPage() {
     const params = useParams();
+    const { toasts, showToast, removeToast } = useToast();
     const [booking, setBooking] = useState<Booking | null>(null);
     const [loading, setLoading] = useState(true);
     const [exporting, setExporting] = useState(false);
+    const [editing, setEditing] = useState(false);
+    const [editMobile, setEditMobile] = useState('');
+    const [editRegFee, setEditRegFee] = useState('');
+    const [savingEdit, setSavingEdit] = useState(false);
     const receiptRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -149,6 +156,46 @@ export default function AdvanceBookingReceiptPage() {
         : new Date(booking.date);
     const receiptColour = guessReceiptColour(booking.bikeColor || '');
 
+    const openEdit = () => {
+        if (!booking) return;
+        setEditMobile(booking.customerMobile || '');
+        setEditRegFee(booking.registrationFee ? String(booking.registrationFee) : '');
+        setEditing(true);
+    };
+
+    const handleSaveEdit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!booking) return;
+        const regFeeRaw = editRegFee.trim();
+        const parsedRegFee = regFeeRaw === '' ? 0 : Number(regFeeRaw);
+        if (Number.isNaN(parsedRegFee) || parsedRegFee < 0) {
+            showToast('Enter a valid registration fee', 'error');
+            return;
+        }
+        setSavingEdit(true);
+        try {
+            const res = await fetch(`/api/advance-bookings/${booking._id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    customerMobile: editMobile.trim(),
+                    registrationFee: parsedRegFee,
+                }),
+            });
+            if (res.ok) {
+                const updated = await res.json();
+                setBooking(prev => (prev ? { ...prev, ...updated, dealerName: prev.dealerName } : updated));
+                setEditing(false);
+                showToast('Receipt details updated!', 'success');
+            } else {
+                const err = await res.json().catch(() => ({ message: 'Update failed' }));
+                showToast(err.message || 'Update failed', 'error');
+            }
+        } finally {
+            setSavingEdit(false);
+        }
+    };
+
     const handleExportPDF = async () => {
         if (!receiptRef.current) return;
         setExporting(true);
@@ -185,9 +232,12 @@ export default function AdvanceBookingReceiptPage() {
     return (
         <DashboardLayout>
             <div className="animate-fade-in">
-                <div className="no-print" style={{ marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div className="no-print" style={{ marginBottom: editing ? '1rem' : '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
                     <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>{isDelivered ? 'Sale Receipt' : 'Advance Booking Receipt'}</h1>
-                    <div style={{ display: 'flex', gap: '0.6rem' }}>
+                    <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                        <button onClick={() => (editing ? setEditing(false) : openEdit())} className="btn btn-secondary">
+                            {editing ? 'Cancel Edit' : '✏️ Edit Mobile / Reg'}
+                        </button>
                         <button onClick={handleExportPDF} disabled={exporting} className="btn btn-secondary">
                             {exporting ? '⏳ Generating...' : '📄 Export PDF'}
                         </button>
@@ -196,6 +246,39 @@ export default function AdvanceBookingReceiptPage() {
                         </button>
                     </div>
                 </div>
+
+                {editing && (
+                    <form onSubmit={handleSaveEdit} className="card no-print" style={{ marginBottom: '1.5rem', padding: '1rem' }}>
+                        <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#6366f1', marginBottom: '0.75rem' }}>
+                            ✏️ Edit Mobile Number &amp; Registration Fee
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                            <div className="form-group" style={{ margin: 0, flex: '1 1 200px' }}>
+                                <label className="label" style={{ fontSize: '0.78rem' }}>Mobile #</label>
+                                <input
+                                    className="input"
+                                    value={editMobile}
+                                    onChange={e => setEditMobile(e.target.value)}
+                                    placeholder="0300-1234567"
+                                />
+                            </div>
+                            <div className="form-group" style={{ margin: 0, flex: '1 1 200px' }}>
+                                <label className="label" style={{ fontSize: '0.78rem' }}>Registration Fees (PKR)</label>
+                                <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    className="input"
+                                    value={editRegFee}
+                                    onChange={e => setEditRegFee(e.target.value)}
+                                    placeholder="9000"
+                                />
+                            </div>
+                            <button type="submit" className="btn btn-success" disabled={savingEdit}>
+                                {savingEdit ? 'Saving...' : '💾 Save'}
+                            </button>
+                        </div>
+                    </form>
+                )}
 
                 {isDelivered ? (
                     /* ── Delivered: styled the same as a real Sale receipt ── */
@@ -513,6 +596,7 @@ export default function AdvanceBookingReceiptPage() {
                     </div>
                 )}
             </div>
+            <Toast toasts={toasts} removeToast={removeToast} />
         </DashboardLayout>
     );
 }

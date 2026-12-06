@@ -86,13 +86,17 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
             body.deliveredAt = new Date();
         }
 
+        if (body.registrationFee !== undefined) {
+            body.registrationFee = Math.max(0, Number(body.registrationFee) || 0);
+        }
+
         // Recompute margin whenever the bike model, sale price, or registration fee changes —
         // e.g. the customer swaps to a different bike before delivery — so margin never goes
         // stale relative to whatever is actually on the booking now.
         if (body.bikeModel !== undefined || body.totalPrice !== undefined || body.registrationFee !== undefined) {
             const bikeModel = body.bikeModel !== undefined ? body.bikeModel : existing.bikeModel;
             const totalPrice = body.totalPrice !== undefined ? Number(body.totalPrice) : Number(existing.totalPrice || 0);
-            const registrationFee = body.registrationFee !== undefined ? Number(body.registrationFee) : Number(existing.registrationFee || 0);
+            const registrationFee = body.registrationFee !== undefined ? body.registrationFee : Number(existing.registrationFee || 0);
             body.margin = bikeModel && totalPrice ? calcAdvanceMargin(bikeModel, totalPrice, registrationFee) : 0;
         }
 

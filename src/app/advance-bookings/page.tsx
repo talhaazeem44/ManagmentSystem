@@ -75,12 +75,14 @@ function printBooking(b: AdvanceBooking) {
 
 interface EditForm {
     customerName: string;
+    customerMobile: string;
     cnic: string;
     bikeModel: string;
     bikeColor: string;
     engineNumber: string;
     chassisNumber: string;
     totalPrice: string;
+    registrationFee: string;
     expectedDeliveryDate: string;
     deliveredAt: string;
 }
@@ -110,7 +112,7 @@ export default function AdvanceBookingsPage() {
     const [regFeeAmount, setRegFeeAmount] = useState('');
     const [regFeeMode, setRegFeeMode] = useState<'CASH' | 'BANK_TRANSFER'>('CASH');
     const [editingId, setEditingId] = useState<string | null>(null);
-    const [editForm, setEditForm] = useState<EditForm>({ customerName: '', cnic: '', bikeModel: '', bikeColor: '', engineNumber: '', chassisNumber: '', totalPrice: '', expectedDeliveryDate: '', deliveredAt: '' });
+    const [editForm, setEditForm] = useState<EditForm>({ customerName: '', customerMobile: '', cnic: '', bikeModel: '', bikeColor: '', engineNumber: '', chassisNumber: '', totalPrice: '', registrationFee: '', expectedDeliveryDate: '', deliveredAt: '' });
     const [savingEdit, setSavingEdit] = useState(false);
     const [addingPaymentId, setAddingPaymentId] = useState<string | null>(null);
     const [paymentCash, setPaymentCash] = useState('');
@@ -247,18 +249,26 @@ export default function AdvanceBookingsPage() {
         setEditingId(b._id);
         setEditForm({
             customerName: b.customerName || '',
+            customerMobile: b.customerMobile || '',
             cnic: b.cnic || '',
             bikeModel: b.bikeModel || '',
             bikeColor: b.bikeColor || '',
             engineNumber: b.engineNumber || '',
             chassisNumber: b.chassisNumber || '',
             totalPrice: b.totalPrice ? String(b.totalPrice) : '',
+            registrationFee: b.registrationFee ? String(b.registrationFee) : '',
             expectedDeliveryDate: b.expectedDeliveryDate ? dateInputValue(b.expectedDeliveryDate) : '',
             deliveredAt: b.deliveredAt ? dateTimeInputValue(b.deliveredAt) : '',
         });
     };
 
     const handleSaveEdit = async (id: string) => {
+        const regFeeRaw = editForm.registrationFee.trim();
+        const parsedRegFee = regFeeRaw === '' ? 0 : Number(regFeeRaw);
+        if (Number.isNaN(parsedRegFee) || parsedRegFee < 0) {
+            showToast('Enter a valid registration fee', 'error');
+            return;
+        }
         setSavingEdit(true);
         try {
             const res = await fetch(`/api/advance-bookings/${id}`, {
@@ -266,12 +276,14 @@ export default function AdvanceBookingsPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     customerName: editForm.customerName,
+                    customerMobile: editForm.customerMobile.trim(),
                     cnic: editForm.cnic,
                     bikeModel: editForm.bikeModel || undefined,
                     bikeColor: editForm.bikeColor,
                     engineNumber: editForm.engineNumber,
                     chassisNumber: editForm.chassisNumber,
                     totalPrice: editForm.totalPrice ? Number(editForm.totalPrice) : undefined,
+                    registrationFee: parsedRegFee,
                     expectedDeliveryDate: editForm.expectedDeliveryDate || undefined,
                     ...(editForm.deliveredAt ? { deliveredAt: pakistanDateTimeToInstant(editForm.deliveredAt).toISOString() } : {}),
                 }),
@@ -639,6 +651,13 @@ export default function AdvanceBookingsPage() {
                                                         placeholder="Customer name" />
                                                 </div>
                                                 <div className="form-group" style={{ margin: 0 }}>
+                                                    <label className="label" style={{ fontSize: '0.72rem' }}>Mobile #</label>
+                                                    <input className="input" style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
+                                                        value={editForm.customerMobile}
+                                                        onChange={e => setEditForm({ ...editForm, customerMobile: e.target.value })}
+                                                        placeholder="0300-1234567" />
+                                                </div>
+                                                <div className="form-group" style={{ margin: 0 }}>
                                                     <label className="label" style={{ fontSize: '0.72rem' }}>CNIC</label>
                                                     <input className="input" style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
                                                         value={editForm.cnic}
@@ -685,6 +704,13 @@ export default function AdvanceBookingsPage() {
                                                         value={editForm.totalPrice}
                                                         onChange={e => setEditForm({ ...editForm, totalPrice: e.target.value })}
                                                         placeholder="238500" />
+                                                </div>
+                                                <div className="form-group" style={{ margin: 0 }}>
+                                                    <label className="label" style={{ fontSize: '0.72rem' }}>Registration Fees (PKR)</label>
+                                                    <input type="text" inputMode="decimal" className="input" style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
+                                                        value={editForm.registrationFee}
+                                                        onChange={e => setEditForm({ ...editForm, registrationFee: e.target.value })}
+                                                        placeholder="9000" />
                                                 </div>
                                                 {b.status === 'PENDING' && (
                                                     <div className="form-group" style={{ margin: 0 }}>
