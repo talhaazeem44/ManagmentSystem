@@ -29,6 +29,7 @@ export default function DashboardLayout({
         { href: '/advance-salary', label: 'Advance Salary', icon: '💰' },
         { href: '/khata', label: 'Ledgers', icon: '📒' },
         { href: '/used-bikes', label: 'Used Bikes', icon: '🔁' },
+        { href: '/id-card-print', label: 'ID Card Print', icon: '🪪' },
     ];
 
     const workshopNavItems = [

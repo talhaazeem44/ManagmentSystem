@@ -130,6 +130,7 @@ export const PERMISSION_SECTIONS: { key: string; label: string }[] = [
     { key: 'expenses', label: 'Expenses' },
     { key: 'khata', label: 'Khata/Ledgers' },
     { key: 'used-bikes', label: 'Used Bikes' },
+    { key: 'id-card-print', label: 'ID Card Print' },
 ];
 
 export const BIKE_COLORS = [
