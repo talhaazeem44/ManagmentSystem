@@ -4,12 +4,15 @@ import { useRef, useState } from 'react';
 import DashboardLayout from '@/components/DashboardLayout';
 import Toast from '@/components/Toast';
 import { useToast } from '@/hooks/useToast';
+import { autoCropCardImage } from '@/lib/autoCropCard';
 import styles from './idCardPrint.module.css';
 
 interface CardImage {
     id: string;
     name: string;
     src: string;
+    original: string;
+    cropped: boolean;
 }
 
 const CARDS_PER_SHEET = 8; // 2 cols x 4 rows of 86mm x 54mm cards per A4 sheet
@@ -32,9 +35,16 @@ export default function IdCardPrintPage() {
         Array.from(files).forEach(file => {
             if (!file.type.startsWith('image/')) return;
             const reader = new FileReader();
-            reader.onload = (evt) => {
-                const src = evt.target?.result as string;
-                setImages(prev => [...prev, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, name: file.name, src }]);
+            reader.onload = async (evt) => {
+                const raw = evt.target?.result as string;
+                const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                setImages(prev => [...prev, { id, name: file.name, src: raw, original: raw, cropped: false }]);
+                try {
+                    const croppedSrc = await autoCropCardImage(raw);
+                    setImages(prev => prev.map(img => img.id === id ? { ...img, src: croppedSrc, cropped: croppedSrc !== raw } : img));
+                } catch {
+                    // Auto-crop failed (e.g. unreadable image) — keep the original, uncropped.
+                }
             };
             reader.readAsDataURL(file);
         });
@@ -42,6 +52,10 @@ export default function IdCardPrintPage() {
 
     const removeImage = (id: string) => {
         setImages(prev => prev.filter(img => img.id !== id));
+    };
+
+    const resetCrop = (id: string) => {
+        setImages(prev => prev.map(img => img.id === id ? { ...img, src: img.original, cropped: false } : img));
     };
 
     const clearAll = () => {
@@ -100,9 +114,10 @@ export default function IdCardPrintPage() {
                 </div>
 
                 <p className={`${styles.hint} no-print`}>
-                    Upload CNIC / ID card images here to print them at their real card size (86 × 54mm) instead of
-                    stretched across a full A4 page. Up to {CARDS_PER_SHEET} cards are laid out per sheet. Nothing
-                    is uploaded anywhere or saved to the database — images stay in your browser and are lost on refresh.
+                    Upload CNIC / ID card images here — the surrounding background is automatically cropped away and
+                    each card is printed at its real size (86 × 54mm) instead of stretched across a full A4 page. Up
+                    to {CARDS_PER_SHEET} cards are laid out per sheet. Nothing is uploaded anywhere or saved to the
+                    database — images stay in your browser and are lost on refresh.
                 </p>
 
                 <div
@@ -133,8 +148,23 @@ export default function IdCardPrintPage() {
                         >
                             {sheetImages.map(img => (
                                 <div key={img.id} className={styles.card}>
-                                    <img src={img.src} alt={img.name} className={styles.cardImg} />
+                                    <img
+                                        src={img.src}
+                                        alt={img.name}
+                                        className={styles.cardImg}
+                                        style={{ objectFit: img.cropped ? 'cover' : 'contain' }}
+                                    />
                                     <span className={styles.cardLabel}>{img.name}</span>
+                                    {img.cropped && (
+                                        <button
+                                            className={`${styles.cardReset} no-print`}
+                                            onClick={() => resetCrop(img.id)}
+                                            title="Undo auto-crop"
+                                            type="button"
+                                        >
+                                            ↺
+                                        </button>
+                                    )}
                                     <button
                                         className={`${styles.cardRemove} no-print`}
                                         onClick={() => removeImage(img.id)}
