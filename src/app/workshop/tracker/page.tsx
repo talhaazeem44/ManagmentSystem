@@ -107,7 +107,7 @@ export default function WorkshopTrackerPage() {
     const [expenseForm, setExpenseForm] = useState({ amount: '', description: '', paymentMode: 'CASH' as PaymentMode, date: todayDateInputValue() });
     const [savingDeposit, setSavingDeposit] = useState(false);
     const [savingExpense, setSavingExpense] = useState(false);
-    const [transferForm, setTransferForm] = useState({ amount: '', note: '', date: todayDateInputValue() });
+    const [transferForm, setTransferForm] = useState({ amount: '', note: '', date: todayDateInputValue(), direction: 'CASH_TO_BANK' as 'CASH_TO_BANK' | 'BANK_TO_CASH' });
     const [savingTransfer, setSavingTransfer] = useState(false);
 
     // ── Starting balance reset point ──
@@ -364,14 +364,18 @@ export default function WorkshopTrackerPage() {
         }
     };
 
-    // Moving cash to the bank is a transfer, not a business expense — it's recorded as a
-    // paired Expense (drains Cash in Hand) + WorkshopDeposit (fills Bank Balance). The
+    // Moving money between cash and bank is a transfer, not a business expense — it's recorded
+    // as a paired Expense (drains the source) + WorkshopDeposit (fills the destination). The
     // Expense side is tagged category: 'Bank Transfer' so the margin/take-home report
     // (which only counts real spending) excludes it — see /api/workshop/stats.
     const handleAddTransfer = async (e: React.FormEvent) => {
         e.preventDefault();
         const amount = Number(transferForm.amount);
         if (!amount || amount <= 0) return;
+        const toBank = transferForm.direction === 'CASH_TO_BANK';
+        const fromMode = toBank ? 'CASH' : 'BANK_TRANSFER';
+        const toMode = toBank ? 'BANK_TRANSFER' : 'CASH';
+        const verb = toBank ? 'Cash transferred to bank' : 'Bank transferred to cash';
         setSavingTransfer(true);
         try {
             const noteSuffix = transferForm.note ? ` — ${transferForm.note}` : '';
@@ -380,10 +384,10 @@ export default function WorkshopTrackerPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     amount,
-                    description: `Cash transferred to bank${noteSuffix}`,
+                    description: `${verb}${noteSuffix}`,
                     category: 'Bank Transfer',
                     deductFrom: 'WORKSHOP',
-                    paymentMode: 'CASH',
+                    paymentMode: fromMode,
                     date: transferForm.date,
                 }),
             });
@@ -394,15 +398,15 @@ export default function WorkshopTrackerPage() {
             const depRes = await fetch('/api/workshop/deposits', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ amount, note: `Cash transfer${noteSuffix}`, paymentMode: 'BANK_TRANSFER', date: transferForm.date }),
+                body: JSON.stringify({ amount, note: `${toBank ? 'Cash' : 'Bank'} transfer${noteSuffix}`, paymentMode: toMode, date: transferForm.date }),
             });
             if (!depRes.ok) {
-                showToast(`Cash deducted but the bank side failed — add a Rs. ${amount.toLocaleString()} bank deposit manually`, 'error');
+                showToast(`${fromMode === 'CASH' ? 'Cash' : 'Bank'} deducted but the ${toMode === 'CASH' ? 'cash' : 'bank'} side failed — add a Rs. ${amount.toLocaleString()} ${toMode === 'CASH' ? 'cash' : 'bank'} deposit manually`, 'error');
                 await fetchTrackerData();
                 return;
             }
-            showToast(`Rs. ${amount.toLocaleString()} moved from cash to bank`, 'success');
-            setTransferForm({ amount: '', note: '', date: todayDateInputValue() });
+            showToast(`Rs. ${amount.toLocaleString()} moved from ${toBank ? 'cash to bank' : 'bank to cash'}`, 'success');
+            setTransferForm({ amount: '', note: '', date: todayDateInputValue(), direction: transferForm.direction });
             await fetchTrackerData();
         } catch {
             showToast('Error saving transfer — check your connection', 'error');
@@ -1064,15 +1068,43 @@ export default function WorkshopTrackerPage() {
                                     </form>
                                 </div>
 
-                                {/* ⇄ Transfer Cash to Bank */}
+                                {/* ⇄ Transfer Cash ↔ Bank */}
                                 <div className="card">
                                     <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#8b5cf6', marginBottom: '0.25rem', textTransform: 'uppercase' }}>
-                                        ⇄ Transfer Cash → Bank
+                                        ⇄ Transfer Cash ↔ Bank
                                     </div>
                                     <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', marginBottom: '0.75rem' }}>
-                                        Moves money from the drawer into the bank. Reduces Cash in Hand and increases Bank Balance — not counted as a business expense.
+                                        {transferForm.direction === 'CASH_TO_BANK'
+                                            ? 'Moves money from the drawer into the bank. Reduces Cash in Hand and increases Bank Balance — not counted as a business expense.'
+                                            : 'Withdraws money from the bank into the drawer. Reduces Bank Balance and increases Cash in Hand — not counted as a business expense.'}
                                     </div>
                                     <form onSubmit={handleAddTransfer} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                        <div style={{ display: 'flex', gap: '0.4rem' }}>
+                                            <button
+                                                type="button"
+                                                onClick={() => setTransferForm({ ...transferForm, direction: 'CASH_TO_BANK' })}
+                                                style={{
+                                                    flex: 1, padding: '0.5rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer',
+                                                    border: transferForm.direction === 'CASH_TO_BANK' ? '1px solid #8b5cf6' : '1px solid var(--color-border)',
+                                                    background: transferForm.direction === 'CASH_TO_BANK' ? 'rgba(139,92,246,0.12)' : 'transparent',
+                                                    color: transferForm.direction === 'CASH_TO_BANK' ? '#8b5cf6' : 'var(--color-text-muted)',
+                                                }}
+                                            >
+                                                💵 Cash → 🏦 Bank
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setTransferForm({ ...transferForm, direction: 'BANK_TO_CASH' })}
+                                                style={{
+                                                    flex: 1, padding: '0.5rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer',
+                                                    border: transferForm.direction === 'BANK_TO_CASH' ? '1px solid #8b5cf6' : '1px solid var(--color-border)',
+                                                    background: transferForm.direction === 'BANK_TO_CASH' ? 'rgba(139,92,246,0.12)' : 'transparent',
+                                                    color: transferForm.direction === 'BANK_TO_CASH' ? '#8b5cf6' : 'var(--color-text-muted)',
+                                                }}
+                                            >
+                                                🏦 Bank → 💵 Cash
+                                            </button>
+                                        </div>
                                         <input
                                             type="number"
                                             className="input"
@@ -1100,7 +1132,7 @@ export default function WorkshopTrackerPage() {
                                             disabled={savingTransfer}
                                             style={{ padding: '0.6rem', background: '#8b5cf6', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer' }}
                                         >
-                                            {savingTransfer ? 'Saving...' : 'Move Cash to Bank'}
+                                            {savingTransfer ? 'Saving...' : transferForm.direction === 'CASH_TO_BANK' ? 'Move Cash to Bank' : 'Move Bank to Cash'}
                                         </button>
                                     </form>
                                 </div>
