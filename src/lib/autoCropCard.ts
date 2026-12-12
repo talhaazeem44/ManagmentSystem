@@ -1,8 +1,10 @@
-// Best-effort automatic crop: trims the flat/uniform background surrounding a photographed
-// ID card down to just the card itself. Works by finding where "busy" (high local-contrast)
-// pixels start and stop on each axis — real background is usually much flatter than a card
-// covered in printed text/photos, so the busy region approximates the card's bounding box.
-// Pure canvas pixel math, no model/network dependency — everything stays in the browser.
+// Best-effort automatic crop: trims the background surrounding a photographed ID card down
+// to just the card itself. Works by flood-filling inward from the image borders wherever
+// neighboring pixels stay close in color (tolerates smooth lighting/shadow gradients across
+// a table/desk background) — whatever the fill can't reach is the foreground. The largest
+// connected foreground blob is taken as the card, since stray background specks the fill
+// couldn't quite reach otherwise would inflate the box. Pure canvas pixel math, no
+// model/network dependency — everything stays in the browser, nothing is uploaded.
 
 function loadImage(src: string): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {
@@ -20,72 +22,110 @@ interface Box {
     height: number;
 }
 
-function findContentBox(data: Uint8ClampedArray, width: number, height: number): Box | null {
-    const gray = new Float32Array(width * height);
-    for (let i = 0; i < width * height; i++) {
-        gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
-    }
+// Sum of abs per-channel difference — a genuine card edge (different material/color) jumps
+// by far more than pixel-to-pixel noise or a soft lighting gradient ever does.
+const COLOR_TOLERANCE = 34;
 
-    const grad = new Float32Array(width * height);
-    let sum = 0;
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const idx = y * width + x;
-            const gx = x + 1 < width ? Math.abs(gray[idx + 1] - gray[idx]) : 0;
-            const gy = y + 1 < height ? Math.abs(gray[idx + width] - gray[idx]) : 0;
-            const g = gx + gy;
-            grad[idx] = g;
-            sum += g;
+function floodFillBackgroundMask(data: Uint8ClampedArray, width: number, height: number): Uint8Array {
+    const n = width * height;
+    const isBackground = new Uint8Array(n);
+    const queue = new Int32Array(n);
+    let qHead = 0;
+    let qTail = 0;
+
+    const seed = (x: number, y: number) => {
+        const i = y * width + x;
+        if (!isBackground[i]) {
+            isBackground[i] = 1;
+            queue[qTail++] = i;
         }
+    };
+
+    for (let x = 0; x < width; x++) {
+        seed(x, 0);
+        seed(x, height - 1);
+    }
+    for (let y = 0; y < height; y++) {
+        seed(0, y);
+        seed(width - 1, y);
     }
 
-    const mean = sum / grad.length;
-    const thresh = Math.max(12, mean * 1.4);
+    while (qHead < qTail) {
+        const cur = queue[qHead++];
+        const cx = cur % width;
+        const cy = (cur - cx) / width;
+        const r = data[cur * 4];
+        const g = data[cur * 4 + 1];
+        const b = data[cur * 4 + 2];
 
-    const rowHits = new Array(height).fill(0);
-    const colHits = new Array(width).fill(0);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            if (grad[y * width + x] > thresh) {
-                rowHits[y]++;
-                colHits[x]++;
+        for (const [nx, ny] of [[cx - 1, cy], [cx + 1, cy], [cx, cy - 1], [cx, cy + 1]] as [number, number][]) {
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+            const ni = ny * width + nx;
+            if (isBackground[ni]) continue;
+            const dist = Math.abs(data[ni * 4] - r) + Math.abs(data[ni * 4 + 1] - g) + Math.abs(data[ni * 4 + 2] - b);
+            if (dist <= COLOR_TOLERANCE) {
+                isBackground[ni] = 1;
+                queue[qTail++] = ni;
             }
         }
     }
 
-    const minRowHits = Math.max(3, Math.floor(width * 0.04));
-    const minColHits = Math.max(3, Math.floor(height * 0.04));
+    return isBackground;
+}
 
-    let top = 0;
-    while (top < height && rowHits[top] < minRowHits) top++;
-    let bottom = height - 1;
-    while (bottom > top && rowHits[bottom] < minRowHits) bottom--;
-    let left = 0;
-    while (left < width && colHits[left] < minColHits) left++;
-    let right = width - 1;
-    while (right > left && colHits[right] < minColHits) right--;
+// Labels connected components among the non-background pixels and returns the bounding box
+// of the largest one (the card), ignoring smaller leftover islands in the background.
+function largestForegroundBox(mask: Uint8Array, width: number, height: number): Box | null {
+    const n = width * height;
+    const visited = new Uint8Array(n);
+    const stack = new Int32Array(n);
 
-    const boxWidth = right - left + 1;
-    const boxHeight = bottom - top + 1;
-    // If the detected region is almost the whole image (no real background to trim) or
-    // suspiciously small (detection likely failed on a low-contrast photo), bail out and
-    // let the caller fall back to the original, uncropped image.
-    if (boxWidth < width * 0.25 || boxHeight < height * 0.25) return null;
-    if (boxWidth > width * 0.97 && boxHeight > height * 0.97) return null;
+    let bestCount = 0;
+    let best: Box | null = null;
 
-    const padX = Math.round(boxWidth * 0.03);
-    const padY = Math.round(boxHeight * 0.03);
-    return {
-        left: Math.max(0, left - padX),
-        top: Math.max(0, top - padY),
-        width: Math.min(width - Math.max(0, left - padX), boxWidth + padX * 2),
-        height: Math.min(height - Math.max(0, top - padY), boxHeight + padY * 2),
-    };
+    for (let start = 0; start < n; start++) {
+        if (mask[start] || visited[start]) continue;
+
+        let sTop = 0;
+        stack[sTop++] = start;
+        visited[start] = 1;
+        let count = 0;
+        let minX = width, maxX = -1, minY = height, maxY = -1;
+
+        while (sTop > 0) {
+            const cur = stack[--sTop];
+            const cx = cur % width;
+            const cy = (cur - cx) / width;
+            count++;
+            if (cx < minX) minX = cx;
+            if (cx > maxX) maxX = cx;
+            if (cy < minY) minY = cy;
+            if (cy > maxY) maxY = cy;
+
+            for (const [nx, ny] of [[cx - 1, cy], [cx + 1, cy], [cx, cy - 1], [cx, cy + 1]] as [number, number][]) {
+                if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                const ni = ny * width + nx;
+                if (mask[ni] || visited[ni]) continue;
+                visited[ni] = 1;
+                stack[sTop++] = ni;
+            }
+        }
+
+        if (count > bestCount) {
+            bestCount = count;
+            best = { left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+        }
+    }
+
+    if (!best) return null;
+    // Too small to be a real card (likely noise) — not worth cropping to.
+    if (bestCount < width * height * 0.08) return null;
+    return best;
 }
 
 export async function autoCropCardImage(src: string): Promise<string> {
     const img = await loadImage(src);
-    const maxDim = 500;
+    const maxDim = 600;
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
     const dw = Math.max(1, Math.round(img.width * scale));
     const dh = Math.max(1, Math.round(img.height * scale));
@@ -93,19 +133,30 @@ export async function autoCropCardImage(src: string): Promise<string> {
     const probeCanvas = document.createElement('canvas');
     probeCanvas.width = dw;
     probeCanvas.height = dh;
-    const probeCtx = probeCanvas.getContext('2d');
+    const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
     if (!probeCtx) return src;
     probeCtx.drawImage(img, 0, 0, dw, dh);
     const data = probeCtx.getImageData(0, 0, dw, dh).data;
 
-    const box = findContentBox(data, dw, dh);
+    const backgroundMask = floodFillBackgroundMask(data, dw, dh);
+    const box = largestForegroundBox(backgroundMask, dw, dh);
     if (!box) return src;
 
+    // Nothing meaningful to trim — the foreground already fills basically the whole frame.
+    if (box.width > dw * 0.97 && box.height > dh * 0.97) return src;
+
+    const padX = Math.round(box.width * 0.025);
+    const padY = Math.round(box.height * 0.025);
+    const left = Math.max(0, box.left - padX);
+    const top = Math.max(0, box.top - padY);
+    const right = Math.min(dw - 1, box.left + box.width - 1 + padX);
+    const bottom = Math.min(dh - 1, box.top + box.height - 1 + padY);
+
     const scaleBack = 1 / scale;
-    const sx = Math.round(box.left * scaleBack);
-    const sy = Math.round(box.top * scaleBack);
-    const sw = Math.round(box.width * scaleBack);
-    const sh = Math.round(box.height * scaleBack);
+    const sx = Math.round(left * scaleBack);
+    const sy = Math.round(top * scaleBack);
+    const sw = Math.round((right - left + 1) * scaleBack);
+    const sh = Math.round((bottom - top + 1) * scaleBack);
 
     const outCanvas = document.createElement('canvas');
     outCanvas.width = sw;
