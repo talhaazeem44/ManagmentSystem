@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef } from 'react';
+import { useSession } from 'next-auth/react';
 import DashboardLayout from '@/components/DashboardLayout';
 import { HONDA_BIKE_MODELS, BIKE_COLORS, BIKE_BOOK_PRICES } from '@/lib/constants';
 import * as XLSX from 'xlsx';
@@ -96,6 +97,11 @@ function findCol(headers: string[], keywords: string[]): number {
 
 export default function ReceiveInventoryPage() {
     const { toasts, showToast, removeToast } = useToast();
+    const { data: session } = useSession();
+    const role = (session?.user as any)?.role as string | undefined;
+    // Booking/purchase price is the dealer cost — staff receiving stock shouldn't see it,
+    // only admins. Default to hidden until the session confirms an admin role.
+    const canSeeCost = role === 'admin' || role === 'superadmin';
     const [doNumber, setDoNumber] = useState('');
     const [date, setDate] = useState(todayDateInputValue());
     const [dealerName, setDealerName] = useState('NAEEM AUTOS (SBL)');
@@ -476,7 +482,7 @@ export default function ReceiveInventoryPage() {
                                         <th style={thStyle}>Color *</th>
                                         <th style={{ ...thStyle, minWidth: '160px' }}>Engine Number *</th>
                                         <th style={{ ...thStyle, minWidth: '160px' }}>Chassis Number *</th>
-                                        <th style={thStyle}>Booking Price *</th>
+                                        {canSeeCost && <th style={thStyle}>Booking Price *</th>}
                                         <th style={thStyle}></th>
                                     </tr>
                                 </thead>
@@ -520,12 +526,14 @@ export default function ReceiveInventoryPage() {
                                                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addBikeRow(); } }}
                                                     placeholder="Chassis No" required />
                                             </td>
-                                            <td style={tdStyle}>
-                                                <input type="text" inputMode="decimal" className="input" value={bike.purchasePrice}
-                                                    style={{ padding: '0.3rem 0.5rem', fontSize: '0.82rem', width: '100px' }}
-                                                    onChange={(e) => updateBike(bike.id, 'purchasePrice', e.target.value)}
-                                                    placeholder="Price" required />
-                                            </td>
+                                            {canSeeCost && (
+                                                <td style={tdStyle}>
+                                                    <input type="text" inputMode="decimal" className="input" value={bike.purchasePrice}
+                                                        style={{ padding: '0.3rem 0.5rem', fontSize: '0.82rem', width: '100px' }}
+                                                        onChange={(e) => updateBike(bike.id, 'purchasePrice', e.target.value)}
+                                                        placeholder="Price" required />
+                                                </td>
+                                            )}
                                             <td style={tdStyle}>
                                                 <button type="button" onClick={() => removeBikeRow(bike.id)}
                                                     disabled={bikes.length === 1}
