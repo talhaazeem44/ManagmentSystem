@@ -27,6 +27,102 @@ interface Sale {
     customer: { name: string; cnic: string; mobile: string | null; fatherName?: string | null; careOf?: string | null; address?: string | null };
 }
 
+// A delivered Advance Booking has no Sale record (by design — see the booking's PATCH
+// route), so it's invisible on this page unless fetched and merged in separately. Its
+// schema is flat (no nested bike/customer refs like Sale), so it maps straight across.
+interface DeliveredBooking {
+    _id: string;
+    customerName: string;
+    customerMobile?: string;
+    cnic?: string;
+    bikeModel?: string;
+    bikeColor?: string;
+    engineNumber?: string;
+    chassisNumber?: string;
+    totalPrice?: number;
+    registrationFee?: number;
+    advancePaid: number;
+    advanceCashAmount?: number;
+    advanceBankAmount?: number;
+    status: 'PENDING' | 'DELIVERED';
+    date: string;
+    deliveredAt?: string;
+}
+
+// Common shape the table renders from, regardless of which collection a row came from.
+interface MergedRow {
+    kind: 'SALE' | 'ADVANCE';
+    id: string;
+    date: string;
+    receiptNo: string | null;
+    customerName: string;
+    cnic: string;
+    mobile: string | null;
+    model: string;
+    color: string;
+    engineNumber: string;
+    chassisNumber: string;
+    doNumber: string | null;
+    paymentMode: string;
+    price: number;
+    cashReceived: number;
+    bankTransfer: number;
+    regCost: number | null;
+    regMode: string | null;
+    balance: number;
+    sale?: Sale;
+}
+
+function saleToRow(sale: Sale): MergedRow {
+    return {
+        kind: 'SALE',
+        id: sale._id,
+        date: sale.saleDate,
+        receiptNo: sale.receiptNumber,
+        customerName: sale.customer?.name ?? '',
+        cnic: sale.customer?.cnic ?? '',
+        mobile: sale.customer?.mobile ?? null,
+        model: sale.bike?.model ?? '',
+        color: sale.bike?.color ?? '',
+        engineNumber: sale.bike?.engineNumber ?? '',
+        chassisNumber: sale.bike?.chassisNumber ?? '',
+        doNumber: sale.bike?.deliveryOrder?.doNumber ?? null,
+        paymentMode: sale.paymentMode,
+        price: Number(sale.price) || 0,
+        cashReceived: Number(sale.receivedCash) || 0,
+        bankTransfer: Number(sale.bankTransferAmount) || 0,
+        regCost: sale.registrationCost,
+        regMode: sale.registrationCost ? (sale.registrationPaymentMode ?? 'CASH') : null,
+        balance: Number(sale.balance) || 0,
+        sale,
+    };
+}
+
+function bookingToRow(b: DeliveredBooking): MergedRow {
+    const price = Number(b.totalPrice) || 0;
+    return {
+        kind: 'ADVANCE',
+        id: b._id,
+        date: b.deliveredAt || b.date,
+        receiptNo: null,
+        customerName: b.customerName ?? '',
+        cnic: b.cnic ?? '',
+        mobile: b.customerMobile ?? null,
+        model: b.bikeModel ?? '',
+        color: b.bikeColor ?? '',
+        engineNumber: b.engineNumber ?? '',
+        chassisNumber: b.chassisNumber ?? '',
+        doNumber: null,
+        paymentMode: 'ADVANCE',
+        price,
+        cashReceived: Number(b.advanceCashAmount) || 0,
+        bankTransfer: Number(b.advanceBankAmount) || 0,
+        regCost: b.registrationFee ?? null,
+        regMode: null,
+        balance: Math.max(0, price - (Number(b.advancePaid) || 0)),
+    };
+}
+
 interface EditState {
     price: string;
     receivedCash: string;
@@ -53,6 +149,7 @@ const tdS: React.CSSProperties = { padding: '0.4rem 0.6rem', fontSize: '0.82rem'
 
 export default function SalesPage() {
     const [sales, setSales] = useState<Sale[]>([]);
+    const [deliveredBookings, setDeliveredBookings] = useState<DeliveredBooking[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState<string | null>(null);
     const [editId, setEditId] = useState<string | null>(null);
@@ -67,7 +164,7 @@ export default function SalesPage() {
     const [page, setPage] = useState(1);
     const PAGE_SIZE = 25;
 
-    useEffect(() => { fetchSales(); }, []);
+    useEffect(() => { fetchSales(); fetchDeliveredBookings(); }, []);
 
     const fetchSales = async () => {
         setLoading(true);
@@ -75,6 +172,16 @@ export default function SalesPage() {
             const res = await fetch('/api/sales');
             if (res.ok) setSales(await res.json());
         } finally { setLoading(false); }
+    };
+
+    const fetchDeliveredBookings = async () => {
+        try {
+            const res = await fetch('/api/advance-bookings');
+            if (res.ok) {
+                const all: DeliveredBooking[] = await res.json();
+                setDeliveredBookings(all.filter(b => b.status === 'DELIVERED'));
+            }
+        } catch { /* non-fatal — the page still works with sales alone */ }
     };
 
     const startEdit = (sale: Sale) => {
@@ -132,26 +239,31 @@ export default function SalesPage() {
         } finally { setSaving(null); }
     };
 
-    const uniqueDOs = Array.from(new Set(sales.map(s => s.bike?.deliveryOrder?.doNumber).filter(Boolean)));
-    const uniqueModes = Array.from(new Set(sales.map(s => s.paymentMode)));
+    const mergedRows: MergedRow[] = [
+        ...sales.map(saleToRow),
+        ...deliveredBookings.map(bookingToRow),
+    ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-    const filtered = sales.filter(s => {
-        if (doFilter !== 'ALL' && s.bike?.deliveryOrder?.doNumber !== doFilter) return false;
-        if (paymentFilter !== 'ALL' && s.paymentMode !== paymentFilter) return false;
-        if (startDate && new Date(s.saleDate) < new Date(startDate)) return false;
-        if (endDate) { const e = new Date(endDate); e.setHours(23,59,59,999); if (new Date(s.saleDate) > e) return false; }
+    const uniqueDOs = Array.from(new Set(sales.map(s => s.bike?.deliveryOrder?.doNumber).filter(Boolean)));
+    const uniqueModes = Array.from(new Set(mergedRows.map(r => r.paymentMode)));
+
+    const filtered = mergedRows.filter(r => {
+        if (doFilter !== 'ALL' && r.doNumber !== doFilter) return false;
+        if (paymentFilter !== 'ALL' && r.paymentMode !== paymentFilter) return false;
+        if (startDate && new Date(r.date) < new Date(startDate)) return false;
+        if (endDate) { const e = new Date(endDate); e.setHours(23,59,59,999); if (new Date(r.date) > e) return false; }
         if (searchQuery) {
             const q = searchQuery.toLowerCase();
-            if (!s.customer?.name?.toLowerCase().includes(q) &&
-                !s.customer?.cnic?.toLowerCase().includes(q) &&
-                !s.bike?.model?.toLowerCase().includes(q) &&
-                !s.bike?.engineNumber?.toLowerCase().includes(q) &&
-                !s.bike?.chassisNumber?.toLowerCase().includes(q)) return false;
+            if (!r.customerName.toLowerCase().includes(q) &&
+                !r.cnic.toLowerCase().includes(q) &&
+                !r.model.toLowerCase().includes(q) &&
+                !r.engineNumber.toLowerCase().includes(q) &&
+                !r.chassisNumber.toLowerCase().includes(q)) return false;
         }
         return true;
     });
 
-    const totalRevenue = filtered.reduce((sum, s) => sum + Number(s.price), 0);
+    const totalRevenue = filtered.reduce((sum, r) => sum + r.price, 0);
     const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
@@ -196,7 +308,7 @@ export default function SalesPage() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
                     <div>
                         <h1 style={{ fontSize: '1.75rem', fontWeight: 700 }}>Sales History</h1>
-                        <p style={{ color: 'var(--color-text-muted)', fontSize: '0.8rem' }}>{filtered.length} of {sales.length} records · Rs. {totalRevenue.toLocaleString()}</p>
+                        <p style={{ color: 'var(--color-text-muted)', fontSize: '0.8rem' }}>{filtered.length} of {mergedRows.length} records · Rs. {totalRevenue.toLocaleString()}</p>
                     </div>
                     <Link href="/sales/new" className="btn btn-success" style={{ fontSize: '0.85rem' }}>➕ New Sale</Link>
                 </div>
@@ -240,47 +352,51 @@ export default function SalesPage() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {paginated.map((sale, idx) => {
+                                    {paginated.map((row, idx) => {
                                         const rowNum = (page - 1) * PAGE_SIZE + idx + 1;
-                                        const isEditing = editId === sale._id;
+                                        const isAdvance = row.kind === 'ADVANCE';
+                                        const isEditing = !isAdvance && editId === row.id;
                                         const rowBg = idx % 2 === 0 ? 'transparent' : 'var(--color-bg-elevated)';
                                         return (
-                                            <Fragment key={sale._id}>
+                                            <Fragment key={`${row.kind}-${row.id}`}>
                                             <tr style={{ borderBottom: isEditing ? 'none' : '1px solid var(--color-border)', background: isEditing ? 'rgba(59,130,246,0.05)' : rowBg }}>
                                                 <td style={{ ...tdS, color: 'var(--color-text-muted)', fontWeight: 600 }}>{rowNum}</td>
-                                                <td style={tdS}>{new Date(sale.saleDate).toLocaleDateString('en-PK', { day:'numeric', month:'short', year:'2-digit' })}</td>
-                                                <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{sale.receiptNumber ?? '—'}</td>
-                                                <td style={{ ...tdS, fontWeight: 600, minWidth: '120px' }}>{isEditing ? textInput('customerName', '120px') : (sale.customer?.name ?? '—')}</td>
-                                                <td style={{ ...tdS, color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>{isEditing ? textInput('customerCnic', '110px') : (sale.customer?.cnic ?? '—')}</td>
-                                                <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{isEditing ? textInput('customerMobile', '100px') : (sale.customer?.mobile ?? '—')}</td>
-                                                <td style={{ ...tdS, fontWeight: 600 }}>{sale.bike?.model ?? '—'}</td>
-                                                <td style={tdS}>{sale.bike?.color ?? '—'}</td>
-                                                <td style={{ ...tdS, fontSize: '0.75rem', fontFamily: 'monospace' }}>{sale.bike?.engineNumber ?? '—'}</td>
-                                                <td style={{ ...tdS, fontSize: '0.75rem', fontFamily: 'monospace' }}>{sale.bike?.chassisNumber ?? '—'}</td>
-                                                <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{sale.bike?.deliveryOrder?.doNumber ?? '—'}</td>
+                                                <td style={tdS}>{new Date(row.date).toLocaleDateString('en-PK', { day:'numeric', month:'short', year:'2-digit' })}</td>
+                                                <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{row.receiptNo ?? '—'}</td>
+                                                <td style={{ ...tdS, fontWeight: 600, minWidth: '120px' }}>{isEditing ? textInput('customerName', '120px') : (row.customerName || '—')}</td>
+                                                <td style={{ ...tdS, color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>{isEditing ? textInput('customerCnic', '110px') : (row.cnic || '—')}</td>
+                                                <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{isEditing ? textInput('customerMobile', '100px') : (row.mobile || '—')}</td>
+                                                <td style={{ ...tdS, fontWeight: 600 }}>{row.model || '—'}</td>
+                                                <td style={tdS}>{row.color || '—'}</td>
+                                                <td style={{ ...tdS, fontSize: '0.75rem', fontFamily: 'monospace' }}>{row.engineNumber || '—'}</td>
+                                                <td style={{ ...tdS, fontSize: '0.75rem', fontFamily: 'monospace' }}>{row.chassisNumber || '—'}</td>
+                                                <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{row.doNumber ?? '—'}</td>
 
-                                                {/* Editable fields */}
+                                                {/* Editable fields (Advance Booking rows are read-only here — edit via Advance Bookings) */}
                                                 <td style={tdS}>{isEditing ? modeSelect() : (
                                                     <span style={{ fontSize: '0.7rem', padding: '2px 6px', borderRadius: '4px', fontWeight: 700,
-                                                        background: sale.paymentMode === 'CREDIT' ? 'rgba(239,68,68,0.12)' : sale.paymentMode === 'CASH' ? 'rgba(16,185,129,0.12)' : 'rgba(59,130,246,0.12)',
-                                                        color: sale.paymentMode === 'CREDIT' ? '#ef4444' : sale.paymentMode === 'CASH' ? '#10b981' : '#3b82f6' }}>
-                                                        {sale.paymentMode}
+                                                        background: isAdvance ? 'rgba(139,92,246,0.12)' : row.paymentMode === 'CREDIT' ? 'rgba(239,68,68,0.12)' : row.paymentMode === 'CASH' ? 'rgba(16,185,129,0.12)' : 'rgba(59,130,246,0.12)',
+                                                        color: isAdvance ? '#8b5cf6' : row.paymentMode === 'CREDIT' ? '#ef4444' : row.paymentMode === 'CASH' ? '#10b981' : '#3b82f6' }}
+                                                        title={isAdvance ? 'Delivered from an Advance Booking' : undefined}>
+                                                        {isAdvance ? '📋 ADVANCE' : row.paymentMode}
                                                     </span>
                                                 )}</td>
-                                                <td style={{ ...tdS, fontWeight: 700, color: 'var(--color-success)' }}>{isEditing ? editInput('price', '90px') : `Rs. ${Number(sale.price).toLocaleString()}`}</td>
-                                                <td style={{ ...tdS, color: '#10b981' }}>{isEditing ? editInput('receivedCash', '90px') : `Rs. ${Number(sale.receivedCash ?? 0).toLocaleString()}`}</td>
-                                                <td style={{ ...tdS, color: '#3b82f6' }}>{isEditing ? editInput('bankTransferAmount', '90px') : (sale.bankTransferAmount > 0 ? `Rs. ${Number(sale.bankTransferAmount).toLocaleString()}` : '—')}</td>
-                                                <td style={{ ...tdS, color: '#8b5cf6' }}>{isEditing ? editInput('registrationCost', '80px') : (sale.registrationCost ? `Rs. ${Number(sale.registrationCost).toLocaleString()}` : '—')}</td>
-                                                <td style={tdS}>{isEditing ? regModeSelect() : (sale.registrationCost ? (sale.registrationPaymentMode ?? 'CASH') : '—')}</td>
-                                                <td style={{ ...tdS, color: (sale.balance ?? 0) > 0 ? '#ef4444' : 'var(--color-text-muted)' }}>{isEditing ? editInput('balance', '80px') : ((sale.balance ?? 0) > 0 ? `Rs. ${Number(sale.balance).toLocaleString()}` : '—')}</td>
+                                                <td style={{ ...tdS, fontWeight: 700, color: 'var(--color-success)' }}>{isEditing ? editInput('price', '90px') : `Rs. ${row.price.toLocaleString()}`}</td>
+                                                <td style={{ ...tdS, color: '#10b981' }}>{isEditing ? editInput('receivedCash', '90px') : `Rs. ${row.cashReceived.toLocaleString()}`}</td>
+                                                <td style={{ ...tdS, color: '#3b82f6' }}>{isEditing ? editInput('bankTransferAmount', '90px') : (row.bankTransfer > 0 ? `Rs. ${row.bankTransfer.toLocaleString()}` : '—')}</td>
+                                                <td style={{ ...tdS, color: '#8b5cf6' }}>{isEditing ? editInput('registrationCost', '80px') : (row.regCost ? `Rs. ${Number(row.regCost).toLocaleString()}` : '—')}</td>
+                                                <td style={tdS}>{isEditing ? regModeSelect() : (row.regMode ?? '—')}</td>
+                                                <td style={{ ...tdS, color: row.balance > 0 ? '#ef4444' : 'var(--color-text-muted)' }}>{isEditing ? editInput('balance', '80px') : (row.balance > 0 ? `Rs. ${row.balance.toLocaleString()}` : '—')}</td>
 
                                                 <td style={{ ...tdS, minWidth: '110px' }}>
                                                     <div style={{ display: 'flex', gap: '0.3rem' }}>
-                                                        {isEditing ? (
+                                                        {isAdvance ? (
+                                                            <Link href={`/advance-bookings/${row.id}/receipt`} className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}>🖨️ Receipt</Link>
+                                                        ) : isEditing ? (
                                                             <>
                                                                 <button className="btn btn-success" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}
-                                                                    disabled={saving === sale._id} onClick={() => saveEdit(sale._id)}>
-                                                                    {saving === sale._id ? '⏳' : '💾 Save'}
+                                                                    disabled={saving === row.id} onClick={() => saveEdit(row.id)}>
+                                                                    {saving === row.id ? '⏳' : '💾 Save'}
                                                                 </button>
                                                                 <button className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}
                                                                     onClick={cancelEdit}>✕</button>
@@ -288,8 +404,8 @@ export default function SalesPage() {
                                                         ) : (
                                                             <>
                                                                 <button className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}
-                                                                    onClick={() => startEdit(sale)}>✏️ Edit</button>
-                                                                <Link href={`/sales/${sale._id}`} className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}>🖨️</Link>
+                                                                    onClick={() => row.sale && startEdit(row.sale)}>✏️ Edit</button>
+                                                                <Link href={`/sales/${row.id}`} className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}>🖨️</Link>
                                                             </>
                                                         )}
                                                     </div>

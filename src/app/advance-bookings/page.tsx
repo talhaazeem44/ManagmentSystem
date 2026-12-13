@@ -217,6 +217,12 @@ export default function AdvanceBookingsPage() {
             if (regFee > 0) {
                 if (regFeeMode === 'BANK_TRANSFER') bankAmount += regFee; else cashAmount += regFee;
             }
+            // Swapping to a different model at delivery means the booked Total Price no
+            // longer applies to it — snap to the new model's price-list rate so the margin
+            // (recomputed server-side from bikeModel + totalPrice together) isn't computed
+            // from a mismatched model/price pair.
+            const modelChanged = selectedBike.model !== booking.bikeModel;
+            const newStandardPrice = modelChanged ? BIKE_STANDARD_PRICES[selectedBike.model] : undefined;
             const res = await fetch(`/api/advance-bookings/${booking._id}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
@@ -229,6 +235,7 @@ export default function AdvanceBookingsPage() {
                     // (customer may have booked a CD125 but received a different model at delivery)
                     bikeModel: selectedBike.model,
                     bikeColor: selectedBike.color,
+                    ...(newStandardPrice ? { totalPrice: newStandardPrice } : {}),
                     ...(!booking.address && deliveryAddress.trim() ? { address: deliveryAddress.trim() } : {}),
                     ...(regFee > 0 ? { registrationFee: regFee } : {}),
                     ...(cashAmount + bankAmount > 0 ? { deliveryPayment: { cashAmount, bankAmount } } : {}),
@@ -692,7 +699,19 @@ export default function AdvanceBookingsPage() {
                                                             <label className="label" style={{ fontSize: '0.72rem' }}>Bike Model</label>
                                                             <select className="select" style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
                                                                 value={editForm.bikeModel}
-                                                                onChange={e => setEditForm({ ...editForm, bikeModel: e.target.value })}>
+                                                                onChange={e => {
+                                                                    const newModel = e.target.value;
+                                                                    // Switching the booked model means the old Total Price no longer
+                                                                    // applies — snap it (and the margin, recomputed server-side from
+                                                                    // whatever Total Price we send) to the new model's price-list rate
+                                                                    // so neither is left stale from the bike the customer no longer wants.
+                                                                    const standardPrice = BIKE_STANDARD_PRICES[newModel];
+                                                                    setEditForm({
+                                                                        ...editForm,
+                                                                        bikeModel: newModel,
+                                                                        totalPrice: standardPrice ? String(standardPrice) : editForm.totalPrice,
+                                                                    });
+                                                                }}>
                                                                 <option value="">Select model</option>
                                                                 {HONDA_BIKE_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
                                                             </select>
