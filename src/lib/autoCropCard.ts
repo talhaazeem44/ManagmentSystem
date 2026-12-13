@@ -73,54 +73,44 @@ function floodFillBackgroundMask(data: Uint8ClampedArray, width: number, height:
     return isBackground;
 }
 
-// Labels connected components among the non-background pixels and returns the bounding box
-// of the largest one (the card), ignoring smaller leftover islands in the background.
-function largestForegroundBox(mask: Uint8Array, width: number, height: number): Box | null {
-    const n = width * height;
-    const visited = new Uint8Array(n);
-    const stack = new Int32Array(n);
-
-    let bestCount = 0;
-    let best: Box | null = null;
-
-    for (let start = 0; start < n; start++) {
-        if (mask[start] || visited[start]) continue;
-
-        let sTop = 0;
-        stack[sTop++] = start;
-        visited[start] = 1;
-        let count = 0;
-        let minX = width, maxX = -1, minY = height, maxY = -1;
-
-        while (sTop > 0) {
-            const cur = stack[--sTop];
-            const cx = cur % width;
-            const cy = (cur - cx) / width;
-            count++;
-            if (cx < minX) minX = cx;
-            if (cx > maxX) maxX = cx;
-            if (cy < minY) minY = cy;
-            if (cy > maxY) maxY = cy;
-
-            for (const [nx, ny] of [[cx - 1, cy], [cx + 1, cy], [cx, cy - 1], [cx, cy + 1]] as [number, number][]) {
-                if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-                const ni = ny * width + nx;
-                if (mask[ni] || visited[ni]) continue;
-                visited[ni] = 1;
-                stack[sTop++] = ni;
+// Bounding box of ALL foreground pixels via row/column density profiling — not restricted to
+// one connected blob. A real card's own high-contrast content (header text, a QR code, a
+// signature, a footer line) is naturally scattered and disconnected, so requiring a single
+// connected component threw all of it away as individually "too small" whenever the card's
+// own background happened to blend into the surrounding surface (very common: a light card on
+// a light table under real lighting/JPEG compression — the plain parts of the card then flood-
+// fill as background right along with the table, leaving only the scattered printed marks as
+// "foreground"). A row/column still needs more than a token number of foreground pixels to
+// count, which keeps a lone fabric speck near the border from skewing the box.
+function profileForegroundBox(mask: Uint8Array, width: number, height: number): Box | null {
+    const rowCounts = new Array(height).fill(0);
+    const colCounts = new Array(width).fill(0);
+    let total = 0;
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            if (!mask[y * width + x]) {
+                rowCounts[y]++;
+                colCounts[x]++;
+                total++;
             }
         }
-
-        if (count > bestCount) {
-            bestCount = count;
-            best = { left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
-        }
     }
+    if (total < width * height * 0.01) return null; // essentially nothing detected
 
-    if (!best) return null;
-    // Too small to be a real card (likely noise) — not worth cropping to.
-    if (bestCount < width * height * 0.08) return null;
-    return best;
+    const minRowHits = Math.max(2, Math.floor(width * 0.015));
+    const minColHits = Math.max(2, Math.floor(height * 0.015));
+
+    let top = 0;
+    while (top < height && rowCounts[top] < minRowHits) top++;
+    let bottom = height - 1;
+    while (bottom > top && rowCounts[bottom] < minRowHits) bottom--;
+    let left = 0;
+    while (left < width && colCounts[left] < minColHits) left++;
+    let right = width - 1;
+    while (right > left && colCounts[right] < minColHits) right--;
+
+    if (top >= bottom || left >= right) return null;
+    return { left, top, width: right - left + 1, height: bottom - top + 1 };
 }
 
 export async function autoCropCardImage(src: string): Promise<string> {
@@ -144,7 +134,7 @@ export async function autoCropCardImage(src: string): Promise<string> {
     const data = probeCtx.getImageData(0, 0, dw, dh).data;
 
     const backgroundMask = floodFillBackgroundMask(data, dw, dh);
-    const box = largestForegroundBox(backgroundMask, dw, dh);
+    const box = profileForegroundBox(backgroundMask, dw, dh);
     if (!box) return src;
 
     // Nothing meaningful to trim — the foreground already fills basically the whole frame.

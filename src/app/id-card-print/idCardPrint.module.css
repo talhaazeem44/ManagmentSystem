@@ -45,7 +45,7 @@
     padding: 10mm;
     box-shadow: 0 1px 6px rgba(0, 0, 0, 0.15);
     display: grid;
-    grid-template-columns: repeat(2, 86mm);
+    grid-template-columns: repeat(2, 85.6mm);
     gap: 6mm;
     justify-content: center;
     align-content: flex-start;
@@ -53,8 +53,8 @@
 
 .card {
     position: relative;
-    width: 86mm;
-    height: 54mm;
+    width: 85.6mm;
+    height: 53.98mm;
     border: 1px solid #999;
     border-radius: 2mm;
     overflow: hidden;

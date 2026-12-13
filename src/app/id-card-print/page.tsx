@@ -15,7 +15,7 @@ interface CardImage {
     cropped: boolean;
 }
 
-const CARDS_PER_SHEET = 8; // 2 cols x 4 rows of 86mm x 54mm cards per A4 sheet
+const CARDS_PER_SHEET = 8; // 2 cols x 4 rows of ISO/IEC 7810 ID-1 (85.6 x 53.98mm) cards per A4 sheet
 
 function chunk<T>(items: T[], size: number): T[][] {
     const out: T[][] = [];
@@ -115,7 +115,7 @@ export default function IdCardPrintPage() {
 
                 <p className={`${styles.hint} no-print`}>
                     Upload CNIC / ID card images here — the surrounding background is automatically cropped away and
-                    each card is printed at its real size (86 × 54mm) instead of stretched across a full A4 page. Up
+                    each card is printed at its real size (85.6 × 54mm, the standard CNIC/credit-card size) instead of stretched across a full A4 page. Up
                     to {CARDS_PER_SHEET} cards are laid out per sheet. Nothing is uploaded anywhere or saved to the
                     database — images stay in your browser and are lost on refresh.
                 </p>
