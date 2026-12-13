@@ -5,6 +5,8 @@ import DashboardLayout from '@/components/DashboardLayout';
 import Toast from '@/components/Toast';
 import { useToast } from '@/hooks/useToast';
 import { autoCropCardImage } from '@/lib/autoCropCard';
+import { rotateImage90 } from '@/lib/rotateImage';
+import ManualCropModal from '@/components/ManualCropModal';
 import styles from './idCardPrint.module.css';
 
 interface CardImage {
@@ -30,6 +32,7 @@ export default function IdCardPrintPage() {
     const { toasts, showToast, removeToast } = useToast();
     const [images, setImages] = useState<CardImage[]>([]);
     const [exporting, setExporting] = useState(false);
+    const [manualCropId, setManualCropId] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const sheetRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
@@ -59,6 +62,25 @@ export default function IdCardPrintPage() {
 
     const resetCrop = (id: string) => {
         setImages(prev => prev.map(img => img.id === id ? { ...img, src: img.original, cropped: false } : img));
+    };
+
+    const applyManualCrop = (dataUrl: string) => {
+        if (!manualCropId) return;
+        setImages(prev => prev.map(img => img.id === manualCropId ? { ...img, src: dataUrl, cropped: true } : img));
+        setManualCropId(null);
+    };
+
+    const rotateCard = async (id: string, direction: 'cw' | 'ccw') => {
+        const target = images.find(i => i.id === id);
+        if (!target) return;
+        // Rotate both the displayed image and the stored original together, so "Undo
+        // auto-crop" and a later Manual Crop still open right-side-up instead of reverting
+        // to the old sideways orientation.
+        const [newOriginal, newSrc] = await Promise.all([
+            rotateImage90(target.original, direction),
+            rotateImage90(target.src, direction),
+        ]);
+        setImages(prev => prev.map(i => i.id === id ? { ...i, original: newOriginal, src: newSrc } : i));
     };
 
     const clearAll = () => {
@@ -162,11 +184,35 @@ export default function IdCardPrintPage() {
                                                 style={{ objectFit: img.cropped ? 'cover' : 'contain' }}
                                             />
                                             <span className={styles.cardLabel}>{img.name}</span>
+                                            <button
+                                                className={`${styles.cardRotateLeft} no-print`}
+                                                onClick={() => rotateCard(img.id, 'ccw')}
+                                                title="Rotate left (applies to both copies)"
+                                                type="button"
+                                            >
+                                                ⟲
+                                            </button>
+                                            <button
+                                                className={`${styles.cardRotateRight} no-print`}
+                                                onClick={() => rotateCard(img.id, 'cw')}
+                                                title="Rotate right (applies to both copies)"
+                                                type="button"
+                                            >
+                                                ⟳
+                                            </button>
+                                            <button
+                                                className={`${styles.cardManualCrop} no-print`}
+                                                onClick={() => setManualCropId(img.id)}
+                                                title="Manual crop (applies to both copies)"
+                                                type="button"
+                                            >
+                                                ✂️
+                                            </button>
                                             {img.cropped && (
                                                 <button
                                                     className={`${styles.cardReset} no-print`}
                                                     onClick={() => resetCrop(img.id)}
-                                                    title="Undo auto-crop (applies to both copies)"
+                                                    title="Undo crop (applies to both copies)"
                                                     type="button"
                                                 >
                                                     ↺
@@ -188,6 +234,17 @@ export default function IdCardPrintPage() {
                     ))
                 )}
             </div>
+            {manualCropId && (() => {
+                const target = images.find(i => i.id === manualCropId);
+                if (!target) return null;
+                return (
+                    <ManualCropModal
+                        imageSrc={target.original}
+                        onCancel={() => setManualCropId(null)}
+                        onApply={applyManualCrop}
+                    />
+                );
+            })()}
             <Toast toasts={toasts} removeToast={removeToast} />
         </DashboardLayout>
     );

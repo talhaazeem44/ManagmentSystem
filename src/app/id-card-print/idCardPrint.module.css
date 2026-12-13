@@ -105,6 +105,28 @@
     justify-content: center;
 }
 
+.cardToolLeft {
+    position: absolute;
+    top: 2mm;
+    width: 7mm;
+    height: 7mm;
+    border-radius: 50%;
+    border: none;
+    background: rgba(55, 65, 81, 0.85);
+    color: #fff;
+    font-weight: 700;
+    font-size: 0.78rem;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.cardRotateLeft { composes: cardToolLeft; left: 2mm; }
+.cardRotateRight { composes: cardToolLeft; left: 10mm; }
+.cardManualCrop { composes: cardToolLeft; left: 18mm; }
+
 .cardLabel {
     position: absolute;
     bottom: 0;
