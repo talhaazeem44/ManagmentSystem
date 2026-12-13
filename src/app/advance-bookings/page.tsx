@@ -95,6 +95,7 @@ export default function AdvanceBookingsPage() {
     const [form, setForm] = useState(emptyForm);
     const [submitting, setSubmitting] = useState(false);
     const [filter, setFilter] = useState<'ALL' | 'PENDING' | 'DELIVERED'>('PENDING');
+    const [searchQuery, setSearchQuery] = useState('');
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
     const [deliveringId, setDeliveringId] = useState<string | null>(null);
     const [availableBikes, setAvailableBikes] = useState<AvailableBike[]>([]);
@@ -366,7 +367,18 @@ export default function AdvanceBookingsPage() {
         }
     };
 
-    const filtered = bookings.filter(b => filter === 'ALL' || b.status === filter);
+    // Normalize away dashes/spaces so "35202-1234567-1" matches "352021234567 1" etc.
+    const normalize = (s: string) => s.toLowerCase().replace(/[\s-]/g, '');
+    const searchNormalized = normalize(searchQuery.trim());
+    const filtered = bookings.filter(b => {
+        if (filter !== 'ALL' && b.status !== filter) return false;
+        if (!searchNormalized) return true;
+        return (
+            normalize(b.customerName || '').includes(searchNormalized) ||
+            normalize(b.cnic || '').includes(searchNormalized) ||
+            normalize(b.chassisNumber || '').includes(searchNormalized)
+        );
+    });
     const pendingBookings = bookings.filter(b => b.status === 'PENDING');
     const totalAdvance = pendingBookings.reduce((s, b) => s + b.advancePaid, 0);
     const totalMargin = pendingBookings.reduce((s, b) => s + (b.margin || 0), 0);
@@ -523,14 +535,24 @@ export default function AdvanceBookingsPage() {
                 )}
 
                 {/* Filter tabs */}
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-                    {(['PENDING', 'DELIVERED', 'ALL'] as const).map(f => (
-                        <button key={f} onClick={() => setFilter(f)}
-                            className={`btn ${filter === f ? 'btn-primary' : 'btn-secondary'}`}
-                            style={{ padding: '0.35rem 0.9rem', fontSize: '0.8rem' }}>
-                            {f === 'ALL' ? 'All' : f === 'PENDING' ? `Pending (${pendingCount})` : 'Delivered'}
-                        </button>
-                    ))}
+                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        {(['PENDING', 'DELIVERED', 'ALL'] as const).map(f => (
+                            <button key={f} onClick={() => setFilter(f)}
+                                className={`btn ${filter === f ? 'btn-primary' : 'btn-secondary'}`}
+                                style={{ padding: '0.35rem 0.9rem', fontSize: '0.8rem' }}>
+                                {f === 'ALL' ? 'All' : f === 'PENDING' ? `Pending (${pendingCount})` : 'Delivered'}
+                            </button>
+                        ))}
+                    </div>
+                    <input
+                        type="text"
+                        className="input"
+                        value={searchQuery}
+                        onChange={e => setSearchQuery(e.target.value)}
+                        placeholder="🔍 Search by name, CNIC or chassis #"
+                        style={{ maxWidth: '280px', fontSize: '0.85rem', padding: '0.4rem 0.7rem' }}
+                    />
                 </div>
 
                 <div className="card">
