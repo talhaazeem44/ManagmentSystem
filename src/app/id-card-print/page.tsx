@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import DashboardLayout from '@/components/DashboardLayout';
 import Toast from '@/components/Toast';
 import { useToast } from '@/hooks/useToast';
@@ -15,7 +15,10 @@ interface CardImage {
     cropped: boolean;
 }
 
-const CARDS_PER_SHEET = 8; // 2 cols x 4 rows of ISO/IEC 7810 ID-1 (85.6 x 53.98mm) cards per A4 sheet
+// Each uploaded image prints as 2 side-by-side copies (one full row, since the sheet is a
+// 2-column grid) — so successive images (front, then back) stack one row above the next
+// instead of sharing a row with each other. 4 images per sheet = 8 printed cards.
+const IMAGES_PER_SHEET = 4;
 
 function chunk<T>(items: T[], size: number): T[][] {
     const out: T[][] = [];
@@ -64,7 +67,7 @@ export default function IdCardPrintPage() {
         setImages([]);
     };
 
-    const sheets = chunk(images, CARDS_PER_SHEET);
+    const sheets = chunk(images, IMAGES_PER_SHEET);
 
     const handleDownloadPDF = async () => {
         if (sheets.length === 0) return;
@@ -115,9 +118,11 @@ export default function IdCardPrintPage() {
 
                 <p className={`${styles.hint} no-print`}>
                     Upload CNIC / ID card images here — the surrounding background is automatically cropped away and
-                    each card is printed at its real size (85.6 × 54mm, the standard CNIC/credit-card size) instead of stretched across a full A4 page. Up
-                    to {CARDS_PER_SHEET} cards are laid out per sheet. Nothing is uploaded anywhere or saved to the
-                    database — images stay in your browser and are lost on refresh.
+                    each card is printed at its real size (85.6 × 54mm, the standard CNIC/credit-card size) instead of
+                    stretched across a full A4 page. Each image prints as 2 copies side by side; upload front then
+                    back for the same ID so they stack one row above the other. Up to {IMAGES_PER_SHEET} images
+                    (8 printed cards) per sheet. Nothing is uploaded anywhere or saved to the database — images stay
+                    in your browser and are lost on refresh.
                 </p>
 
                 <div
@@ -147,33 +152,37 @@ export default function IdCardPrintPage() {
                             ref={el => { sheetRefs.current[sheetIdx] = el; }}
                         >
                             {sheetImages.map(img => (
-                                <div key={img.id} className={styles.card}>
-                                    <img
-                                        src={img.src}
-                                        alt={img.name}
-                                        className={styles.cardImg}
-                                        style={{ objectFit: img.cropped ? 'cover' : 'contain' }}
-                                    />
-                                    <span className={styles.cardLabel}>{img.name}</span>
-                                    {img.cropped && (
-                                        <button
-                                            className={`${styles.cardReset} no-print`}
-                                            onClick={() => resetCrop(img.id)}
-                                            title="Undo auto-crop"
-                                            type="button"
-                                        >
-                                            ↺
-                                        </button>
-                                    )}
-                                    <button
-                                        className={`${styles.cardRemove} no-print`}
-                                        onClick={() => removeImage(img.id)}
-                                        title="Remove"
-                                        type="button"
-                                    >
-                                        ×
-                                    </button>
-                                </div>
+                                <Fragment key={img.id}>
+                                    {[0, 1].map(copyIdx => (
+                                        <div key={`${img.id}-${copyIdx}`} className={styles.card}>
+                                            <img
+                                                src={img.src}
+                                                alt={img.name}
+                                                className={styles.cardImg}
+                                                style={{ objectFit: img.cropped ? 'cover' : 'contain' }}
+                                            />
+                                            <span className={styles.cardLabel}>{img.name}</span>
+                                            {img.cropped && (
+                                                <button
+                                                    className={`${styles.cardReset} no-print`}
+                                                    onClick={() => resetCrop(img.id)}
+                                                    title="Undo auto-crop (applies to both copies)"
+                                                    type="button"
+                                                >
+                                                    ↺
+                                                </button>
+                                            )}
+                                            <button
+                                                className={`${styles.cardRemove} no-print`}
+                                                onClick={() => removeImage(img.id)}
+                                                title="Remove (removes both copies)"
+                                                type="button"
+                                            >
+                                                ×
+                                            </button>
+                                        </div>
+                                    ))}
+                                </Fragment>
                             ))}
                         </div>
                     ))
