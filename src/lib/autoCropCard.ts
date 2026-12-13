@@ -125,10 +125,15 @@ function largestForegroundBox(mask: Uint8Array, width: number, height: number): 
 
 export async function autoCropCardImage(src: string): Promise<string> {
     const img = await loadImage(src);
+    // naturalWidth/naturalHeight are the image's real pixel dimensions — unlike .width/.height,
+    // they can't be thrown off by any CSS or layout the element happens to pick up, and using
+    // them consistently for both the downscale and the upscale-back keeps the two in exact sync.
+    const naturalWidth = img.naturalWidth || img.width;
+    const naturalHeight = img.naturalHeight || img.height;
     const maxDim = 600;
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    const dw = Math.max(1, Math.round(img.width * scale));
-    const dh = Math.max(1, Math.round(img.height * scale));
+    const scale = Math.min(1, maxDim / Math.max(naturalWidth, naturalHeight));
+    const dw = Math.max(1, Math.round(naturalWidth * scale));
+    const dh = Math.max(1, Math.round(naturalHeight * scale));
 
     const probeCanvas = document.createElement('canvas');
     probeCanvas.width = dw;
@@ -153,16 +158,24 @@ export async function autoCropCardImage(src: string): Promise<string> {
     const bottom = Math.min(dh - 1, box.top + box.height - 1 + padY);
 
     const scaleBack = 1 / scale;
-    const sx = Math.round(left * scaleBack);
-    const sy = Math.round(top * scaleBack);
-    const sw = Math.round((right - left + 1) * scaleBack);
-    const sh = Math.round((bottom - top + 1) * scaleBack);
+    // Hard-clamp against the image's actual pixel bounds no matter what the math above produced —
+    // a source rectangle that overruns the image leaves the uncovered part of the destination
+    // canvas transparent, and canvas-to-JPEG export flattens transparency to solid BLACK, which
+    // is exactly the broken half-black card this guards against.
+    const sx = Math.min(naturalWidth - 1, Math.max(0, Math.round(left * scaleBack)));
+    const sy = Math.min(naturalHeight - 1, Math.max(0, Math.round(top * scaleBack)));
+    const sw = Math.max(1, Math.min(naturalWidth - sx, Math.round((right - left + 1) * scaleBack)));
+    const sh = Math.max(1, Math.min(naturalHeight - sy, Math.round((bottom - top + 1) * scaleBack)));
 
     const outCanvas = document.createElement('canvas');
     outCanvas.width = sw;
     outCanvas.height = sh;
     const outCtx = outCanvas.getContext('2d');
     if (!outCtx) return src;
+    // Belt-and-braces: paint white first so any sliver the draw below doesn't cover (rounding at
+    // the very edge of the image) exports as a harmless white margin, never black.
+    outCtx.fillStyle = '#ffffff';
+    outCtx.fillRect(0, 0, sw, sh);
     outCtx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
     return outCanvas.toDataURL('image/jpeg', 0.92);
 }
