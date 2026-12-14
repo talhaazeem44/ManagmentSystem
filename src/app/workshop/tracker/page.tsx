@@ -517,7 +517,7 @@ export default function WorkshopTrackerPage() {
     // Running Balance from Opening Balance forward
     const baseCash = openingBalance ? openingBalance.cashAmount : 0;
     const baseBank = openingBalance ? openingBalance.bankAmount : 0;
-    const runningCashIn = baseCash + sum(sinceOpeningDeposits.filter(d => !isBank(d)));
+    const runningCashIn = baseCash + sum(sinceOpeningDeposits.filter(d => !isBank(d))) + directCashSinceOpening + creditPaymentsCash;
     const runningBankIn = baseBank + sum(sinceOpeningDeposits.filter(isBank)) + directBankSinceOpening + creditPaymentsBank;
     const runningCashOut = sum(sinceOpeningExpenses.filter(e => !isBank(e)));
     const runningBankOut = sum(sinceOpeningExpenses.filter(isBank));
@@ -983,18 +983,15 @@ export default function WorkshopTrackerPage() {
 
                                     <div style={{ padding: '0.75rem', background: 'rgba(59,130,246,0.06)', borderRadius: '8px' }}>
                                         <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#3b82f6', marginBottom: '0.35rem' }}>
-                                            💵 Cash in Hand = Starting Balance + cash deposits logged since then − cash expenses since then
+                                            💵 Cash in Hand = Starting Balance + auto cash bills + manual cash deposits + credit cash payments − cash expenses
                                         </div>
                                         <div style={{ fontSize: '0.78rem' }}>
                                             Starting balance (cash): Rs. {baseCash.toLocaleString()}
-                                            <br />+ Cash deposits since ({sinceOpeningDeposits.filter(d => !isBank(d)).length} entries): Rs. {sum(sinceOpeningDeposits.filter(d => !isBank(d))).toLocaleString()}
-                                            <br />− Cash expenses since ({sinceOpeningExpenses.filter(e => !isBank(e)).length} entries): Rs. {runningCashOut.toLocaleString()}
+                                            <br />+ Cash bills (auto): Rs. {directCashSinceOpening.toLocaleString()}
+                                            <br />+ Extra manual cash deposits ({sinceOpeningDeposits.filter(d => !isBank(d)).length} entries): Rs. {sum(sinceOpeningDeposits.filter(d => !isBank(d))).toLocaleString()}
+                                            <br />+ Credit payments received as cash: Rs. {creditPaymentsCash.toLocaleString()}
+                                            <br />− Cash expenses since then: Rs. {runningCashOut.toLocaleString()}
                                             <br />= <strong style={{ color: netCash < 0 ? '#ef4444' : '#3b82f6' }}>Rs. {netCash.toLocaleString()}</strong>
-                                            {(directCashSinceOpening > 0 || creditPaymentsCash > 0) && (
-                                                <div style={{ marginTop: '0.4rem', fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
-                                                    For reference (not added automatically — log it below if not logged yet): cash bills Rs. {directCashSinceOpening.toLocaleString()}, credit payments received as cash Rs. {creditPaymentsCash.toLocaleString()}.
-                                                </div>
-                                            )}
                                         </div>
                                     </div>
 

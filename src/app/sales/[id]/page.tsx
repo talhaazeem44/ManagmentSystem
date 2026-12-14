@@ -174,9 +174,15 @@ export default function ReceiptPage() {
     // a leftover balance on paper even though nothing is actually owed.
     // The real sale.balance is still used everywhere else (credit tracking, payment collection).
     const displayStandardPrice = BIKE_STANDARD_PRICES[sale.bike.model] || Number(sale.price);
+    // Same rule as the standard price itself: never let the printed Received Cash + Bank
+    // Transfer add up to more than the printed Cash Price, even when the real amounts
+    // collected (at the real, higher agreed price) actually do — that would give away the
+    // same margin the standard-price substitution above is there to hide.
+    const displayReceivedCash = Math.min(Number(sale.receivedCash || 0), displayStandardPrice);
+    const displayBankTransfer = Math.min(Number(sale.bankTransferAmount || 0), Math.max(0, displayStandardPrice - displayReceivedCash));
     const displayBalance = (sale.balance ?? 0) === 0
         ? 0
-        : Math.max(0, displayStandardPrice - Number(sale.receivedCash || 0) - Number(sale.bankTransferAmount || 0));
+        : Math.max(0, displayStandardPrice - displayReceivedCash - displayBankTransfer);
 
     const handleExportPDF = async () => {
         if (!receiptRef.current) return;
@@ -509,18 +515,21 @@ export default function ReceiptPage() {
                             <div className={styles.field}>
                                 <span className={styles.label}>Received Cash:</span>
                                 <span className={styles.value}>
-                                    {sale.paymentMode === 'CASH' || sale.paymentMode === 'ONLINE'
+                                    {/* Full price is only a safe shortcut when nothing was also paid via bank —
+                                        otherwise it must show what was actually entered, or a split sale prints
+                                        as if both channels separately received the full price. */}
+                                    {(sale.paymentMode === 'CASH' || sale.paymentMode === 'ONLINE') && !sale.bankTransferAmount
                                         ? displayStandardPrice.toLocaleString()
-                                        : Number(sale.receivedCash || 0).toLocaleString()}
+                                        : displayReceivedCash.toLocaleString()}
                                 </span>
                             </div>
                             {sale.bankTransferAmount ? (
                                 <div className={styles.field}>
                                     <span className={styles.label}>Bank Transfer:</span>
                                     <span className={styles.value}>
-                                        {sale.paymentMode === 'BANK_TRANSFER'
+                                        {sale.paymentMode === 'BANK_TRANSFER' && !sale.receivedCash
                                             ? displayStandardPrice.toLocaleString()
-                                            : Number(sale.bankTransferAmount).toLocaleString()}
+                                            : displayBankTransfer.toLocaleString()}
                                     </span>
                                 </div>
                             ) : null}
