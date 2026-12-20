@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import DashboardLayout from '@/components/DashboardLayout';
 import ServiceReceipt from '@/components/ServiceReceipt';
+import WorkshopShareModal from '@/components/WorkshopShareModal';
 import Toast from '@/components/Toast';
 import { useToast } from '@/hooks/useToast';
 
@@ -37,6 +38,7 @@ interface ServiceRecord {
     receivedCash?: number;
     bankTransferAmount?: number;
     balance?: number;
+    payments?: { amount: number; paymentMode?: string }[];
     items: BillItem[];
     totalAmount: number;
     totalCost: number;
@@ -49,6 +51,7 @@ export default function WorkshopPage() {
     const [history, setHistory] = useState<ServiceRecord[]>([]);
     const [loading, setLoading] = useState(false);
     const [printingService, setPrintingService] = useState<ServiceRecord | null>(null);
+    const [sharingService, setSharingService] = useState<ServiceRecord | null>(null);
     const [billItems, setBillItems] = useState<BillItem[]>([]);
     const [manualItem, setManualItem] = useState({ stockId: '', name: '', productCode: '', price: '', retailPrice: '', qty: '1', noCost: false });
     const [stockList, setStockList] = useState<StockItem[]>([]);
@@ -421,7 +424,7 @@ export default function WorkshopPage() {
                             </div>
                             {formData.paymentMode === 'CREDIT' && (
                                 <div className="form-group" style={{ marginBottom: '1rem' }}>
-                                    <label className="label">Amount Received Now (Rs.) — optional</label>
+                                    <label className="label">Advance Received (Rs.) — optional</label>
                                     <div style={{ display: 'flex', gap: '0.5rem' }}>
                                         <input type="text" inputMode="decimal" className="input" placeholder="0"
                                             value={formData.receivedNow}
@@ -433,7 +436,7 @@ export default function WorkshopPage() {
                                         </select>
                                     </div>
                                     <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', marginTop: '0.3rem' }}>
-                                        Counted in Cash/Bank Received on the dashboard. Whatever's left of the total goes on Workshop Credit as pending.
+                                        For a large bill, take an advance now — it's counted in Cash/Bank Received on the dashboard. Whatever's left of the total goes on Workshop Credit as pending.
                                     </div>
                                 </div>
                             )}
@@ -626,10 +629,18 @@ export default function WorkshopPage() {
                                     <span>Rs. {totalAmount.toLocaleString()}</span>
                                 </div>
                                 {formData.paymentMode === 'CREDIT' && (
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', color: '#ef4444', fontWeight: 700 }}>
-                                        <span>Pending on Credit</span>
-                                        <span>Rs. {Math.max(0, totalAmount - (Number(formData.receivedNow) || 0)).toLocaleString()}</span>
-                                    </div>
+                                    <>
+                                        {Number(formData.receivedNow) > 0 && (
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', color: 'var(--color-success)', fontWeight: 600 }}>
+                                                <span>Advance Received</span>
+                                                <span>Rs. {Number(formData.receivedNow).toLocaleString()}</span>
+                                            </div>
+                                        )}
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', color: '#ef4444', fontWeight: 700 }}>
+                                            <span>Pending on Credit</span>
+                                            <span>Rs. {Math.max(0, totalAmount - (Number(formData.receivedNow) || 0)).toLocaleString()}</span>
+                                        </div>
+                                    </>
                                 )}
                             </div>
 
@@ -778,6 +789,9 @@ export default function WorkshopPage() {
                                         <button className="btn btn-secondary"
                                             style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}
                                             onClick={() => setPrintingService(record)}>🖨️</button>
+                                        <button className="btn btn-secondary"
+                                            style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}
+                                            onClick={() => setSharingService(record)}>📲</button>
                                         <button className="btn"
                                             style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', background: 'rgba(245,158,11,0.1)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.3)' }}
                                             onClick={() => editingRecord?._id === record._id ? setEditingRecord(null) : startEdit(record)}>
@@ -1015,6 +1029,13 @@ export default function WorkshopPage() {
                 </div>
 
                 {printingService && <ServiceReceipt service={printingService} onDone={() => setPrintingService(null)} />}
+                {sharingService?._id && (
+                    <WorkshopShareModal
+                        service={{ ...sharingService, _id: sharingService._id, paymentMode: sharingService.paymentMode || 'CASH' }}
+                        onClose={() => setSharingService(null)}
+                        onToast={showToast}
+                    />
+                )}
             </div>
             <Toast toasts={toasts} removeToast={removeToast} />
         </DashboardLayout>

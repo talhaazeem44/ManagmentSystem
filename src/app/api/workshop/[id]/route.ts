@@ -3,6 +3,18 @@ import connectDB from '@/lib/mongodb';
 import { ServiceSale, WorkshopStock } from '@/models';
 import { resolveTransactionDate } from '@/lib/dates';
 
+export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+    try {
+        await connectDB();
+        const { id } = await params;
+        const service = await ServiceSale.findById(id).lean();
+        if (!service) return NextResponse.json({ message: 'Not found' }, { status: 404 });
+        return NextResponse.json(service);
+    } catch (error: any) {
+        return NextResponse.json({ message: error.message }, { status: 500 });
+    }
+}
+
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
         await connectDB();

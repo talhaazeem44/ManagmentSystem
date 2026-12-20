@@ -167,6 +167,59 @@ export function formatKhataReceiptWhatsAppMessage(
 }
 
 /**
+ * Format a neat WhatsApp message for a Workshop Service Bill.
+ */
+export function formatWorkshopReceiptWhatsAppMessage(
+    service: {
+        _id: string;
+        customerName: string;
+        date: string | Date;
+        serviceType: string;
+        totalAmount: number;
+        paymentMode: string;
+        balance?: number;
+        payments?: { amount: number }[];
+    },
+    receiptUrl?: string
+): string {
+    const dateStr = new Date(service.date).toLocaleDateString('en-PK', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+    });
+    const billNo = service._id.slice(-8).toUpperCase();
+    const advance = (service.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0);
+
+    const lines = [
+        `🏍️ *HONDA 3S — SERVICE BILL*`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `*Customer:* ${service.customerName}`,
+        `*Bill No:* #${billNo}`,
+        `*Date:* ${dateStr}`,
+        ``,
+        `*Service:* ${service.serviceType}`,
+        `*Total Amount:* Rs. ${service.totalAmount.toLocaleString()}`,
+    ];
+
+    if (service.paymentMode === 'CREDIT') {
+        if (advance > 0) lines.push(`*Advance Received:* Rs. ${advance.toLocaleString()}`);
+        lines.push(`*Balance Pending:* Rs. ${(service.balance || 0).toLocaleString()}`);
+    } else {
+        lines.push(`*Payment Mode:* ${service.paymentMode === 'BANK_TRANSFER' ? 'Bank Transfer' : 'Cash'}`);
+    }
+
+    if (receiptUrl) {
+        lines.push(``);
+        lines.push(`📄 *View Online Receipt:* ${receiptUrl}`);
+    }
+
+    lines.push(`━━━━━━━━━━━━━━━━━━━━`);
+    lines.push(`*Thank you for your visit!*`);
+
+    return lines.join('\n');
+}
+
+/**
  * Open WhatsApp chat with optional pre-filled number and message.
  */
 export function openWhatsAppChat(phone?: string, text?: string) {
