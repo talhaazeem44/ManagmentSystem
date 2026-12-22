@@ -250,6 +250,11 @@ export interface IServiceSale {
     receivedCash?: number;
     bankTransferAmount?: number;
     items: IServiceSaleItem[];
+    // Discount is tracked separately from serviceCharges/items (rather than reducing either
+    // one directly) so the itemized breakdown on the bill still reads correctly — the discount
+    // prints as its own line, and totalAmount/margin both net it out automatically.
+    discount?: number;
+    discountSource?: 'LABOUR' | 'PARTS';
     totalAmount: number;
     totalCost: number;
     margin: number;
@@ -280,6 +285,8 @@ const ServiceSaleSchema = new Schema<IServiceSale>({
     receivedCash: { type: Number },
     bankTransferAmount: { type: Number },
     items: { type: [ServiceSaleItemSchema], default: [] },
+    discount: { type: Number, default: 0 },
+    discountSource: { type: String, enum: ['LABOUR', 'PARTS'] },
     totalAmount: { type: Number, default: 0 },
     totalCost: { type: Number, default: 0 },
     margin: { type: Number, default: 0 },

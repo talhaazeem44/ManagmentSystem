@@ -28,13 +28,25 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
             if (!existing) return NextResponse.json({ message: 'Not found' }, { status: 404 });
 
             const items = (editBill.items || []).map((item: any) => {
-                if (!item.stockId) { const { stockId, ...rest } = item; return rest; }
-                return item;
+                const rounded = {
+                    ...item,
+                    customerPrice: Math.round(Number(item.customerPrice) || 0),
+                    retailPrice: Math.round(Number(item.retailPrice) || 0),
+                };
+                if (!rounded.stockId) { const { stockId, ...rest } = rounded; return rest; }
+                return rounded;
             });
-            const serviceCharges = Number(editBill.serviceCharges) || 0;
+            // Workshop bills are always whole rupees — round at the point money enters the
+            // system so a decimal typed into any input can never persist or print.
+            const serviceCharges = Math.round(Number(editBill.serviceCharges) || 0);
             const itemsTotal = items.reduce((s: number, i: any) => s + i.customerPrice * i.quantity, 0);
             const totalCost   = items.reduce((s: number, i: any) => s + i.retailPrice  * i.quantity, 0);
-            const totalAmount = serviceCharges + itemsTotal;
+            const subtotal    = serviceCharges + itemsTotal;
+            const discount = Math.min(Math.round(Number(editBill.discount) || 0), subtotal);
+            const discountSource: 'LABOUR' | 'PARTS' | undefined = discount > 0
+                ? (editBill.discountSource === 'PARTS' ? 'PARTS' : 'LABOUR')
+                : undefined;
+            const totalAmount = subtotal - discount;
             const margin      = totalAmount - totalCost;
 
             // Payment mode can be changed on edit too (e.g. it was marked CASH by mistake and
@@ -71,11 +83,11 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
                 serviceType:    editBill.serviceType    ?? existing.serviceType,
                 description:    editBill.description    ?? existing.description,
                 paymentMode,
-                serviceCharges, items, totalAmount, totalCost, margin, balance,
+                serviceCharges, items, discount, discountSource, totalAmount, totalCost, margin, balance,
             };
             if (paymentMode !== 'CREDIT') {
-                set.receivedCash = Number(editBill.receivedCash) || 0;
-                set.bankTransferAmount = Number(editBill.bankTransferAmount) || 0;
+                set.receivedCash = Math.round(Number(editBill.receivedCash) || 0);
+                set.bankTransferAmount = Math.round(Number(editBill.bankTransferAmount) || 0);
             }
 
             const updated = await ServiceSale.findByIdAndUpdate(id, { $set: set }, { new: true });
@@ -90,8 +102,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         // otherwise it never shows up in the Workshop Cash Tracker or margin-by-date reporting,
         // same bug that used to exist on the Sales list's inline edit.
         if (editCredit) {
-            const totalAmount = Number(editCredit.totalAmount);
-            const balance = Number(editCredit.balance);
+            const totalAmount = Math.round(Number(editCredit.totalAmount));
+            const balance = Math.round(Number(editCredit.balance));
             if (!Number.isFinite(totalAmount) || totalAmount < 0 || !Number.isFinite(balance) || balance < 0) {
                 return NextResponse.json({ message: 'Enter valid amounts' }, { status: 400 });
             }
@@ -123,7 +135,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         if (addPayment) {
             const { amount, date, note, paymentMode } = addPayment;
             const mode: 'CASH' | 'BANK_TRANSFER' = paymentMode === 'BANK_TRANSFER' ? 'BANK_TRANSFER' : 'CASH';
-            const paymentAmount = Number(amount);
+            const paymentAmount = Math.round(Number(amount));
             const existing = await ServiceSale.findById(id);
             if (!existing) return NextResponse.json({ message: 'Not found' }, { status: 404 });
 

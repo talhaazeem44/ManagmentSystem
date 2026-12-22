@@ -85,6 +85,8 @@ export interface ThermalReceiptData {
     amount?: number;
     paymentMode?: string;
     balance?: number;
+    discount?: number;
+    discountSource?: 'LABOUR' | 'PARTS';
 }
 
 export function buildServiceReceiptBytes(service: ThermalReceiptData): Uint8Array {
@@ -134,6 +136,9 @@ export function buildServiceReceiptBytes(service: ThermalReceiptData): Uint8Arra
     }
 
     b.text(divider());
+    if (service.discount) {
+        b.text(twoCol(`Discount (${service.discountSource === 'PARTS' ? 'Parts' : 'Labour'}):`, `-Rs.${service.discount.toLocaleString()}`));
+    }
     b.doubleSize(true).bold(true);
     b.text(twoCol('TOTAL:', `Rs.${total.toLocaleString()}`, 21)); // half width at double size
     b.doubleSize(false).bold(false);

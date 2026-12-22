@@ -37,6 +37,8 @@ interface ServiceRecord {
     paymentMode?: string;
     receivedCash?: number;
     bankTransferAmount?: number;
+    discount?: number;
+    discountSource?: 'LABOUR' | 'PARTS';
     balance?: number;
     payments?: { amount: number; paymentMode?: string }[];
     items: BillItem[];
@@ -67,8 +69,12 @@ export default function WorkshopPage() {
         paymentMode: 'CASH',
         receivedNow: '',
         receivedNowMode: 'CASH',
+        receivedSecond: '',
+        receivedSecondMode: 'CASH',
         receivedCash: '',
         bankTransferAmount: '',
+        discount: '',
+        discountSource: 'LABOUR',
     });
 
     const [mechanics, setMechanics] = useState<{ _id: string; name: string }[]>([]);
@@ -77,7 +83,7 @@ export default function WorkshopPage() {
     const [addingMechanic, setAddingMechanic] = useState(false);
     const [editingRecord, setEditingRecord] = useState<ServiceRecord | null>(null);
     const [editBillItems, setEditBillItems] = useState<BillItem[]>([]);
-    const [editFields, setEditFields] = useState({ customerName: '', customerMobile: '', bikeNumber: '', mechanicName: '', serviceType: '', serviceCharges: '', description: '', paymentMode: 'CASH', receivedCash: '', bankTransferAmount: '' });
+    const [editFields, setEditFields] = useState({ customerName: '', customerMobile: '', bikeNumber: '', mechanicName: '', serviceType: '', serviceCharges: '', description: '', paymentMode: 'CASH', receivedCash: '', bankTransferAmount: '', discount: '', discountSource: 'LABOUR' });
     const [editManualItem, setEditManualItem] = useState({ stockId: '', name: '', productCode: '', price: '', retailPrice: '', qty: '1', noCost: false });
     const [editSuggestions, setEditSuggestions] = useState<StockItem[]>([]);
     const [savingEdit, setSavingEdit] = useState(false);
@@ -204,6 +210,8 @@ export default function WorkshopPage() {
             bankTransferAmount: hasSplit
                 ? String(record.bankTransferAmount || 0)
                 : (record.paymentMode === 'BANK_TRANSFER' ? String(record.totalAmount || 0) : '0'),
+            discount: record.discount ? String(record.discount) : '',
+            discountSource: record.discountSource || 'LABOUR',
         });
         setEditManualItem({ stockId: '', name: '', productCode: '', price: '', retailPrice: '', qty: '1', noCost: false });
     };
@@ -232,7 +240,9 @@ export default function WorkshopPage() {
         if (!editingRecord || editFields.paymentMode === 'CREDIT') return;
         const sc = Number(editFields.serviceCharges) || 0;
         const pt = editBillItems.reduce((s, i) => s + i.customerPrice * i.quantity, 0);
-        const newTotal = sc + pt;
+        const subtotal = sc + pt;
+        const discount = Math.min(Number(editFields.discount) || 0, subtotal);
+        const newTotal = subtotal - discount;
         const cash = Number(editFields.receivedCash) || 0;
         const bank = Number(editFields.bankTransferAmount) || 0;
         if (cash + bank === newTotal) return;
@@ -241,7 +251,7 @@ export default function WorkshopPage() {
         } else if (cash === 0) {
             setEditFields(f => ({ ...f, bankTransferAmount: String(newTotal) }));
         }
-    }, [editBillItems, editFields.serviceCharges, editFields.paymentMode, editingRecord]);
+    }, [editBillItems, editFields.serviceCharges, editFields.discount, editFields.paymentMode, editingRecord]);
 
     const handleSaveEdit = async () => {
         if (!editingRecord?._id) return;
@@ -274,10 +284,14 @@ export default function WorkshopPage() {
         }
     };
 
-    const serviceCharges = Number(formData.serviceCharges) || 0;
-    const itemsTotal = billItems.reduce((s, i) => s + i.customerPrice * i.quantity, 0);
-    const itemsMargin = billItems.reduce((s, i) => s + (i.customerPrice - i.retailPrice) * i.quantity, 0);
-    const totalAmount = serviceCharges + itemsTotal;
+    // Rounded the same way the API rounds on save, so the live preview never shows a number
+    // that's about to change the moment the bill is actually saved.
+    const serviceCharges = Math.round(Number(formData.serviceCharges) || 0);
+    const itemsTotal = billItems.reduce((s, i) => s + Math.round(i.customerPrice) * i.quantity, 0);
+    const itemsMargin = billItems.reduce((s, i) => s + (Math.round(i.customerPrice) - Math.round(i.retailPrice)) * i.quantity, 0);
+    const subtotalAmount = serviceCharges + itemsTotal;
+    const discount = Math.min(Math.round(Number(formData.discount) || 0), subtotalAmount);
+    const totalAmount = subtotalAmount - discount;
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -291,7 +305,7 @@ export default function WorkshopPage() {
             if (res.ok) {
                 const newRecord = await res.json();
                 setHistory([newRecord, ...history]);
-                setFormData({ customerName: '', customerMobile: '', bikeNumber: '', mechanicName: '', serviceType: 'Tuning', description: '', serviceCharges: '', paymentMode: 'CASH', receivedNow: '', receivedNowMode: 'CASH', receivedCash: '', bankTransferAmount: '' });
+                setFormData({ customerName: '', customerMobile: '', bikeNumber: '', mechanicName: '', serviceType: 'Tuning', description: '', serviceCharges: '', paymentMode: 'CASH', receivedNow: '', receivedNowMode: 'CASH', receivedSecond: '', receivedSecondMode: 'CASH', receivedCash: '', bankTransferAmount: '', discount: '', discountSource: 'LABOUR' });
                 setBillItems([]);
                 setPrintingService(newRecord);
             } else {
@@ -437,6 +451,24 @@ export default function WorkshopPage() {
                                     </div>
                                     <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', marginTop: '0.3rem' }}>
                                         For a large bill, take an advance now — it's counted in Cash/Bank Received on the dashboard. Whatever's left of the total goes on Workshop Credit as pending.
+                                    </div>
+                                </div>
+                            )}
+                            {formData.paymentMode === 'CREDIT' && (
+                                <div className="form-group" style={{ marginBottom: '1rem' }}>
+                                    <label className="label">Second Payment Already Received (Rs.) — optional</label>
+                                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                        <input type="text" inputMode="decimal" className="input" placeholder="0"
+                                            value={formData.receivedSecond}
+                                            onChange={e => setFormData({ ...formData, receivedSecond: e.target.value })} />
+                                        <select className="select" style={{ maxWidth: '150px' }} value={formData.receivedSecondMode}
+                                            onChange={e => setFormData({ ...formData, receivedSecondMode: e.target.value })}>
+                                            <option value="CASH">Cash</option>
+                                            <option value="BANK_TRANSFER">Bank Transfer</option>
+                                        </select>
+                                    </div>
+                                    <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', marginTop: '0.3rem' }}>
+                                        E.g. customer paid an advance when the job started, then paid more once the work was done — enter that second amount here. Whatever's still left becomes the pending Credit balance.
                                     </div>
                                 </div>
                             )}
@@ -608,6 +640,21 @@ export default function WorkshopPage() {
                                 )}
                             </div>
 
+                            {/* Discount */}
+                            <div className="form-group" style={{ marginBottom: '1rem' }}>
+                                <label className="label">Discount (Rs.) — optional</label>
+                                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                    <input type="text" inputMode="decimal" className="input" placeholder="0"
+                                        value={formData.discount}
+                                        onChange={e => setFormData({ ...formData, discount: e.target.value })} />
+                                    <select className="select" style={{ maxWidth: '180px' }} value={formData.discountSource}
+                                        onChange={e => setFormData({ ...formData, discountSource: e.target.value })}>
+                                        <option value="LABOUR">From Labour Charges</option>
+                                        <option value="PARTS">From Parts</option>
+                                    </select>
+                                </div>
+                            </div>
+
                             {/* Bill Summary */}
                             <div style={{ marginBottom: '1rem', padding: '0.75rem', background: 'rgba(255,255,255,0.05)', borderRadius: '8px', fontSize: '0.85rem' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
@@ -624,6 +671,12 @@ export default function WorkshopPage() {
                                         <span style={{ color: itemsMargin >= 0 ? 'var(--color-success)' : '#ef4444', fontWeight: 600 }}>Rs. {itemsMargin.toLocaleString()}</span>
                                     </div>
                                 )}
+                                {discount > 0 && (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                                        <span style={{ color: '#ef4444' }}>Discount ({formData.discountSource === 'PARTS' ? 'Parts' : 'Labour'})</span>
+                                        <span style={{ color: '#ef4444', fontWeight: 600 }}>− Rs. {discount.toLocaleString()}</span>
+                                    </div>
+                                )}
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: '1rem', borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '6px' }}>
                                     <span>Total Bill</span>
                                     <span>Rs. {totalAmount.toLocaleString()}</span>
@@ -636,9 +689,15 @@ export default function WorkshopPage() {
                                                 <span>Rs. {Number(formData.receivedNow).toLocaleString()}</span>
                                             </div>
                                         )}
+                                        {Number(formData.receivedSecond) > 0 && (
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', color: 'var(--color-success)', fontWeight: 600 }}>
+                                                <span>Second Payment Received</span>
+                                                <span>Rs. {Number(formData.receivedSecond).toLocaleString()}</span>
+                                            </div>
+                                        )}
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', color: '#ef4444', fontWeight: 700 }}>
                                             <span>Pending on Credit</span>
-                                            <span>Rs. {Math.max(0, totalAmount - (Number(formData.receivedNow) || 0)).toLocaleString()}</span>
+                                            <span>Rs. {Math.max(0, totalAmount - (Number(formData.receivedNow) || 0) - (Number(formData.receivedSecond) || 0)).toLocaleString()}</span>
                                         </div>
                                     </>
                                 )}
@@ -783,6 +842,11 @@ export default function WorkshopPage() {
                                                     (💵 {Number(record.receivedCash).toLocaleString()} + 🏦 {Number(record.bankTransferAmount).toLocaleString()})
                                                 </span>
                                             )}
+                                            {!!record.discount && (
+                                                <span style={{ fontSize: '0.7rem', padding: '1px 6px', borderRadius: '4px', fontWeight: 700, background: 'rgba(239,68,68,0.1)', color: '#ef4444' }}>
+                                                    Discount: Rs. {record.discount.toLocaleString()} ({record.discountSource === 'PARTS' ? 'Parts' : 'Labour'})
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                     <div style={{ display: 'flex', gap: '0.3rem', flexShrink: 0 }}>
@@ -857,6 +921,21 @@ export default function WorkshopPage() {
                                                     <option value="CREDIT">Credit</option>
                                                 </select>
                                             </div>
+                                            <div className="form-group" style={{ margin: 0 }}>
+                                                <label className="label" style={{ fontSize: '0.7rem' }}>Discount (Rs.)</label>
+                                                <input type="text" inputMode="decimal" className="input" style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem' }}
+                                                    placeholder="0" value={editFields.discount}
+                                                    onChange={e => setEditFields({ ...editFields, discount: e.target.value })} />
+                                            </div>
+                                            <div className="form-group" style={{ margin: 0 }}>
+                                                <label className="label" style={{ fontSize: '0.7rem' }}>Discount From</label>
+                                                <select className="select" style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem' }}
+                                                    value={editFields.discountSource}
+                                                    onChange={e => setEditFields({ ...editFields, discountSource: e.target.value })}>
+                                                    <option value="LABOUR">Labour Charges</option>
+                                                    <option value="PARTS">Parts</option>
+                                                </select>
+                                            </div>
                                         </div>
 
                                         {/* Cash/Bank split — must be updated by hand here when items change the
@@ -878,10 +957,12 @@ export default function WorkshopPage() {
                                                     </div>
                                                 </div>
                                                 {(() => {
-                                                    const sc = Number(editFields.serviceCharges) || 0;
-                                                    const pt = editBillItems.reduce((s, i) => s + i.customerPrice * i.quantity, 0);
-                                                    const newTotal = sc + pt;
-                                                    const enteredSplit = (Number(editFields.receivedCash) || 0) + (Number(editFields.bankTransferAmount) || 0);
+                                                    const sc = Math.round(Number(editFields.serviceCharges) || 0);
+                                                    const pt = editBillItems.reduce((s, i) => s + Math.round(i.customerPrice) * i.quantity, 0);
+                                                    const subtotal = sc + pt;
+                                                    const disc = Math.min(Math.round(Number(editFields.discount) || 0), subtotal);
+                                                    const newTotal = subtotal - disc;
+                                                    const enteredSplit = Math.round(Number(editFields.receivedCash) || 0) + Math.round(Number(editFields.bankTransferAmount) || 0);
                                                     return enteredSplit !== newTotal ? (
                                                         <div style={{ fontSize: '0.72rem', color: '#f59e0b', marginTop: '0.3rem' }}>
                                                             ⚠️ Cash + Bank (Rs. {enteredSplit.toLocaleString()}) doesn&apos;t match the new bill total (Rs. {newTotal.toLocaleString()}) — update these to match what was actually received.
@@ -997,9 +1078,11 @@ export default function WorkshopPage() {
 
                                         {/* Edit summary */}
                                         {(() => {
-                                            const sc = Number(editFields.serviceCharges) || 0;
-                                            const pt = editBillItems.reduce((s, i) => s + i.customerPrice * i.quantity, 0);
-                                            const pm = editBillItems.reduce((s, i) => s + (i.customerPrice - i.retailPrice) * i.quantity, 0);
+                                            const sc = Math.round(Number(editFields.serviceCharges) || 0);
+                                            const pt = editBillItems.reduce((s, i) => s + Math.round(i.customerPrice) * i.quantity, 0);
+                                            const pm = editBillItems.reduce((s, i) => s + (Math.round(i.customerPrice) - Math.round(i.retailPrice)) * i.quantity, 0);
+                                            const subtotal = sc + pt;
+                                            const disc = Math.min(Math.round(Number(editFields.discount) || 0), subtotal);
                                             return (
                                                 <>
                                                 {editBillItems.length > 0 && (
@@ -1008,9 +1091,15 @@ export default function WorkshopPage() {
                                                         <span>Rs. {pm.toLocaleString()}</span>
                                                     </div>
                                                 )}
+                                                {disc > 0 && (
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', padding: '0.2rem 0.6rem', color: '#ef4444' }}>
+                                                        <span>Discount ({editFields.discountSource === 'PARTS' ? 'Parts' : 'Labour'})</span>
+                                                        <span>− Rs. {disc.toLocaleString()}</span>
+                                                    </div>
+                                                )}
                                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', fontWeight: 700, padding: '0.4rem 0.6rem', background: 'rgba(245,158,11,0.07)', borderRadius: '6px', marginBottom: '0.75rem' }}>
                                                     <span>New Total</span>
-                                                    <span style={{ color: '#f59e0b' }}>Rs. {(sc + pt).toLocaleString()}</span>
+                                                    <span style={{ color: '#f59e0b' }}>Rs. {(subtotal - disc).toLocaleString()}</span>
                                                 </div>
                                                 </>
                                             );

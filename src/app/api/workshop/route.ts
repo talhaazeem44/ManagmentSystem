@@ -48,21 +48,38 @@ export async function POST(request: NextRequest) {
         await dbConnect();
         const body = await request.json();
 
-        const serviceCharges = Number(body.serviceCharges) || 0;
+        // Workshop bills are always whole rupees — round every money figure at the point it
+        // enters the system, so nothing downstream (saved totals, reports, receipts) can ever
+        // show a fraction, regardless of what got typed into a decimal-capable input.
+        const serviceCharges = Math.round(Number(body.serviceCharges) || 0);
         // Manually-typed items (not picked from stock) have no real stockId — strip empty
         // strings so Mongoose doesn't try to cast "" to an ObjectId and fail validation.
         const items = (body.items || []).map((item: any) => {
-            if (!item.stockId) {
-                const { stockId, ...rest } = item;
+            const rounded = {
+                ...item,
+                customerPrice: Math.round(Number(item.customerPrice) || 0),
+                retailPrice: Math.round(Number(item.retailPrice) || 0),
+            };
+            if (!rounded.stockId) {
+                const { stockId, ...rest } = rounded;
                 return rest;
             }
-            return item;
+            return rounded;
         });
 
         // Calculate totals
         const itemsTotal = items.reduce((sum: number, item: any) => sum + item.customerPrice * item.quantity, 0);
         const totalCost = items.reduce((sum: number, item: any) => sum + item.retailPrice * item.quantity, 0);
-        const totalAmount = serviceCharges + itemsTotal;
+        const subtotal = serviceCharges + itemsTotal;
+        // Discount comes straight off the grand total (never changes the stored
+        // serviceCharges/items themselves, so the itemized breakdown still reads correctly) —
+        // discountSource is a label only, for which bucket the discount is attributed to on the
+        // printed bill. Clamped so a bill can never discount below Rs. 0.
+        const discount = Math.min(Math.round(Number(body.discount) || 0), subtotal);
+        const discountSource: 'LABOUR' | 'PARTS' | undefined = discount > 0
+            ? (body.discountSource === 'PARTS' ? 'PARTS' : 'LABOUR')
+            : undefined;
+        const totalAmount = subtotal - discount;
         const margin = totalAmount - totalCost; // service charges are pure profit
 
         // Credit jobs may collect a partial amount up front — whatever's left becomes the
@@ -70,12 +87,21 @@ export async function POST(request: NextRequest) {
         // fully paid at billing time, so they carry no balance. The upfront amount is
         // recorded as a real payment entry (with its own Cash/Bank mode) so it's counted in
         // the dashboard's Cash/Bank Received totals, same as any later credit payment.
-        const receivedNow = Number(body.receivedNow) || 0;
+        const receivedNow = Math.round(Number(body.receivedNow) || 0);
         const receivedNowMode: 'CASH' | 'BANK_TRANSFER' = body.receivedNowMode === 'BANK_TRANSFER' ? 'BANK_TRANSFER' : 'CASH';
-        const balance = body.paymentMode === 'CREDIT' ? Math.max(0, totalAmount - receivedNow) : 0;
-        const payments = body.paymentMode === 'CREDIT' && receivedNow > 0
-            ? [{ amount: receivedNow, date: resolveTransactionDate(body.date), note: 'Received at billing', paymentMode: receivedNowMode }]
-            : [];
+        // A second amount already collected by the time the bill is being entered — e.g. an
+        // advance taken when the job started, then more paid once the work was finished.
+        // Clamped so the two together can never exceed the bill, same reasoning as the discount cap.
+        const receivedSecond = Math.min(Math.round(Number(body.receivedSecond) || 0), Math.max(0, totalAmount - receivedNow));
+        const receivedSecondMode: 'CASH' | 'BANK_TRANSFER' = body.receivedSecondMode === 'BANK_TRANSFER' ? 'BANK_TRANSFER' : 'CASH';
+        const balance = body.paymentMode === 'CREDIT' ? Math.max(0, totalAmount - receivedNow - receivedSecond) : 0;
+        const payments: any[] = [];
+        if (body.paymentMode === 'CREDIT' && receivedNow > 0) {
+            payments.push({ amount: receivedNow, date: resolveTransactionDate(body.date), note: 'Received at billing', paymentMode: receivedNowMode });
+        }
+        if (body.paymentMode === 'CREDIT' && receivedSecond > 0) {
+            payments.push({ amount: receivedSecond, date: resolveTransactionDate(body.date), note: 'Second payment at billing', paymentMode: receivedSecondMode });
+        }
 
         // Non-credit bills are usually paid entirely in whatever mode was selected, but
         // sometimes the customer splits it — part cash, part straight to the bank. If a
@@ -84,8 +110,8 @@ export async function POST(request: NextRequest) {
         let receivedCash: number | undefined;
         let bankTransferAmount: number | undefined;
         if (body.paymentMode !== 'CREDIT') {
-            const splitCash = Number(body.receivedCash) || 0;
-            const splitBank = Number(body.bankTransferAmount) || 0;
+            const splitCash = Math.round(Number(body.receivedCash) || 0);
+            const splitBank = Math.round(Number(body.bankTransferAmount) || 0);
             if (splitCash > 0 || splitBank > 0) {
                 receivedCash = splitCash;
                 bankTransferAmount = splitBank;
@@ -105,12 +131,18 @@ export async function POST(request: NextRequest) {
             });
         }
 
-        const { receivedNow: _omitReceivedNow, receivedNowMode: _omitReceivedNowMode, ...serviceBody } = body;
+        const {
+            receivedNow: _omitReceivedNow, receivedNowMode: _omitReceivedNowMode,
+            receivedSecond: _omitReceivedSecond, receivedSecondMode: _omitReceivedSecondMode,
+            ...serviceBody
+        } = body;
         const service = await ServiceSale.create({
             ...serviceBody,
             date: resolveTransactionDate(body.date),
             serviceCharges,
             items,
+            discount,
+            discountSource,
             totalAmount,
             totalCost,
             margin,

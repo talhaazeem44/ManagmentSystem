@@ -26,6 +26,8 @@ interface ServiceReceiptProps {
         amount?: number;
         paymentMode?: string;
         balance?: number;
+        discount?: number;
+        discountSource?: 'LABOUR' | 'PARTS';
     };
     onDone?: () => void;
 }
@@ -201,6 +203,12 @@ html,body {
                             </tbody>
                         </table>
 
+                        {!!service.discount && (
+                            <div style={s.row}>
+                                <span>Discount ({service.discountSource === 'PARTS' ? 'Parts' : 'Labour'}):</span>
+                                <span>-Rs.{service.discount.toLocaleString()}</span>
+                            </div>
+                        )}
                         <div style={s.divider} />
                         <div style={s.totalRow}><span>TOTAL:</span><span>Rs.{total.toLocaleString()}</span></div>
                         {service.paymentMode === 'CREDIT' && (() => {

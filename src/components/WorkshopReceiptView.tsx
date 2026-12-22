@@ -25,6 +25,8 @@ export interface WorkshopReceiptService {
     totalAmount: number;
     paymentMode: string;
     balance?: number;
+    discount?: number;
+    discountSource?: 'LABOUR' | 'PARTS';
     payments?: { amount: number; paymentMode?: string }[];
 }
 
@@ -114,6 +116,12 @@ export const WorkshopReceiptView = forwardRef<HTMLDivElement, { service: Worksho
                 </table>
 
                 <div className={styles.totalsBox}>
+                    {!!service.discount && (
+                        <div className={styles.totalsRow}>
+                            <span>Discount ({service.discountSource === 'PARTS' ? 'Parts' : 'Labour'})</span>
+                            <strong style={{ color: '#c00' }}>− Rs. {service.discount.toLocaleString()}</strong>
+                        </div>
+                    )}
                     <div className={`${styles.totalsRow} ${styles.grand}`}>
                         <span>Total Amount</span>
                         <span>Rs. {service.totalAmount.toLocaleString()}</span>
