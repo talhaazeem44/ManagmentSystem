@@ -143,6 +143,56 @@ export async function PATCH(
             return NextResponse.json(sale);
         }
 
+        // Correct the bike actually linked to this sale. engineNumber/chassisNumber live on the
+        // Bike document, not Sale, so these never go through the generic $set below — handled
+        // here first, before it strips them out of the body.
+        // Two outcomes, decided automatically by whether the typed number already belongs to a
+        // different bike already in inventory:
+        //  - No other bike has it → a plain typo on this same physical unit: just correct the
+        //    linked Bike's own fields.
+        //  - A different (Available) bike already has it → the wrong physical unit was recorded
+        //    at sale time (e.g. a different bike was actually handed over) — re-link the sale to
+        //    the real bike, flip it to SOLD, and put the previously-linked bike back to
+        //    Available, since it's still physically in stock.
+        let bikeCorrectionNote: string | null = null;
+        if (body.engineNumber !== undefined || body.chassisNumber !== undefined) {
+            const existingSale = await Sale.findById(id);
+            if (!existingSale) return NextResponse.json({ message: 'Sale not found' }, { status: 404 });
+            const currentBike = await Bike.findById(existingSale.bikeId);
+            if (!currentBike) return NextResponse.json({ message: 'Linked bike not found' }, { status: 404 });
+
+            const newEngine = String(body.engineNumber ?? currentBike.engineNumber ?? '').trim();
+            const newChassis = String(body.chassisNumber ?? currentBike.chassisNumber ?? '').trim();
+
+            if (newEngine !== currentBike.engineNumber || newChassis !== currentBike.chassisNumber) {
+                const matchingBike = await Bike.findOne({
+                    _id: { $ne: currentBike._id },
+                    $or: [{ engineNumber: newEngine }, { chassisNumber: newChassis }],
+                });
+
+                if (matchingBike) {
+                    if (matchingBike.status === 'SOLD') {
+                        return NextResponse.json({
+                            message: `That engine/chassis already belongs to a different sold bike (${matchingBike.engineNumber} / ${matchingBike.chassisNumber}) — can't link two sales to the same bike.`,
+                        }, { status: 400 });
+                    }
+                    const oldDesc = `${currentBike.engineNumber} / ${currentBike.chassisNumber}`;
+                    const newDesc = `${matchingBike.engineNumber} / ${matchingBike.chassisNumber}`;
+                    matchingBike.status = 'SOLD';
+                    await matchingBike.save();
+                    currentBike.status = 'AVAILABLE';
+                    await currentBike.save();
+                    await Sale.findByIdAndUpdate(id, { $set: { bikeId: matchingBike._id } });
+                    bikeCorrectionNote = `Re-linked this sale to a different bike — was ${oldDesc} (now marked back Available), now ${newDesc} (marked Sold).`;
+                } else {
+                    currentBike.engineNumber = newEngine;
+                    currentBike.chassisNumber = newChassis;
+                    await currentBike.save();
+                    bikeCorrectionNote = 'Corrected the engine/chassis number on the linked bike.';
+                }
+            }
+        }
+
         // Generic edit (e.g. the inline edit on the Sales list page). Reports/Dashboard
         // scope "cash in hand" by the sale's original saleDate — so directly overwriting
         // receivedCash/bankTransferAmount on an older sale silently attributes the extra
@@ -152,18 +202,19 @@ export async function PATCH(
         // so Reports' cross-boundary payment logic picks it up correctly regardless of
         // how old the sale is. Decreases (corrections) don't get a payment entry since
         // there's no new cash to attribute.
-        const existingForDelta = (body.receivedCash !== undefined || body.bankTransferAmount !== undefined)
+        const { engineNumber: _omitEngineNumber, chassisNumber: _omitChassisNumber, ...bodyRest } = body;
+        const existingForDelta = (bodyRest.receivedCash !== undefined || bodyRest.bankTransferAmount !== undefined)
             ? await Sale.findById(id)
             : null;
-        const updateOps: any = { $set: body };
+        const updateOps: any = { $set: bodyRest };
         if (existingForDelta) {
             const paymentEntries: any[] = [];
-            if (body.receivedCash !== undefined) {
-                const delta = Number(body.receivedCash) - Number(existingForDelta.receivedCash || 0);
+            if (bodyRest.receivedCash !== undefined) {
+                const delta = Number(bodyRest.receivedCash) - Number(existingForDelta.receivedCash || 0);
                 if (delta > 0) paymentEntries.push({ amount: delta, date: new Date(), note: 'Edited on Sales page', paymentMode: 'CASH' });
             }
-            if (body.bankTransferAmount !== undefined) {
-                const delta = Number(body.bankTransferAmount) - Number(existingForDelta.bankTransferAmount || 0);
+            if (bodyRest.bankTransferAmount !== undefined) {
+                const delta = Number(bodyRest.bankTransferAmount) - Number(existingForDelta.bankTransferAmount || 0);
                 if (delta > 0) paymentEntries.push({ amount: delta, date: new Date(), note: 'Edited on Sales page', paymentMode: 'BANK_TRANSFER' });
             }
             if (paymentEntries.length > 0) {
@@ -171,11 +222,11 @@ export async function PATCH(
             }
         }
 
-        const sale = await Sale.findByIdAndUpdate(
-            id,
-            updateOps,
-            { new: true, runValidators: true }
-        );
+        // An edit that touched only engineNumber/chassisNumber leaves nothing for the generic
+        // $set — Mongo rejects an empty $set, so just re-fetch instead of updating.
+        const sale = Object.keys(bodyRest).length > 0
+            ? await Sale.findByIdAndUpdate(id, updateOps, { new: true, runValidators: true })
+            : await Sale.findById(id);
 
         if (!sale) {
             return NextResponse.json(
@@ -184,7 +235,7 @@ export async function PATCH(
             );
         }
 
-        return NextResponse.json(sale);
+        return NextResponse.json({ ...sale.toObject(), _bikeCorrectionNote: bikeCorrectionNote });
     } catch (error: any) {
         console.error('Error updating sale:', error);
         return NextResponse.json(

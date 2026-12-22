@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import DashboardLayout from '@/components/DashboardLayout';
 import Link from 'next/link';
 import Loader from '@/components/Loader';
@@ -125,6 +125,8 @@ function bookingToRow(b: DeliveredBooking): MergedRow {
 
 interface EditState {
     price: string;
+    engineNumber: string;
+    chassisNumber: string;
     receivedCash: string;
     bankTransferAmount: string;
     registrationCost: string;
@@ -188,6 +190,8 @@ export default function SalesPage() {
         setEditId(sale._id);
         setEditState({
             price: String(sale.price),
+            engineNumber: sale.bike?.engineNumber ?? '',
+            chassisNumber: sale.bike?.chassisNumber ?? '',
             receivedCash: String(sale.receivedCash ?? 0),
             bankTransferAmount: String(sale.bankTransferAmount ?? 0),
             registrationCost: String(sale.registrationCost ?? 0),
@@ -214,6 +218,8 @@ export default function SalesPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     price: parseFloat(editState.price) || 0,
+                    engineNumber: editState.engineNumber.trim(),
+                    chassisNumber: editState.chassisNumber.trim(),
                     receivedCash: parseFloat(editState.receivedCash) || 0,
                     bankTransferAmount: parseFloat(editState.bankTransferAmount) || 0,
                     registrationCost: parseFloat(editState.registrationCost) || 0,
@@ -231,7 +237,9 @@ export default function SalesPage() {
                 }),
             });
             if (res.ok) {
+                const updated = await res.json().catch(() => null);
                 await fetchSales(); cancelEdit();
+                if (updated?._bikeCorrectionNote) alert(updated._bikeCorrectionNote);
             } else {
                 const err = await res.json().catch(() => ({ message: 'Failed to save changes' }));
                 alert(err.message || 'Failed to save changes');
@@ -267,36 +275,41 @@ export default function SalesPage() {
     const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-    const editInput = (field: keyof EditState, width = '80px') => (
+    const modalField = (labelText: string, child: React.ReactNode) => (
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+            {labelText}
+            {child}
+        </label>
+    );
+
+    const editInput = (field: keyof EditState) => (
         <input
-            type={field === 'paymentMode' ? 'text' : 'number'}
+            type="number"
+            className="input"
             value={editState?.[field] ?? ''}
             onChange={e => setEditState(prev => prev ? { ...prev, [field]: e.target.value } : prev)}
-            style={{ width, padding: '0.2rem 0.4rem', fontSize: '0.8rem', border: '1px solid var(--color-primary)', borderRadius: '4px', background: 'var(--color-bg)', color: 'var(--color-text)' }}
         />
     );
 
-    const textInput = (field: keyof EditState, width = '100px', placeholder = '') => (
+    const textInput = (field: keyof EditState, placeholder = '') => (
         <input
             type="text"
+            className="input"
             placeholder={placeholder}
             value={editState?.[field] ?? ''}
             onChange={e => setEditState(prev => prev ? { ...prev, [field]: e.target.value } : prev)}
-            style={{ width, padding: '0.2rem 0.4rem', fontSize: '0.8rem', border: '1px solid var(--color-primary)', borderRadius: '4px', background: 'var(--color-bg)', color: 'var(--color-text)' }}
         />
     );
 
     const modeSelect = () => (
-        <select value={editState?.paymentMode ?? ''} onChange={e => setEditState(prev => prev ? { ...prev, paymentMode: e.target.value } : prev)}
-            style={{ padding: '0.2rem 0.4rem', fontSize: '0.8rem', border: '1px solid var(--color-primary)', borderRadius: '4px', background: 'var(--color-bg)', color: 'var(--color-text)' }}>
+        <select className="select" value={editState?.paymentMode ?? ''} onChange={e => setEditState(prev => prev ? { ...prev, paymentMode: e.target.value } : prev)}>
             {[{ v: 'CASH', l: 'CASH' }, { v: 'CREDIT', l: 'CREDIT' }, { v: 'BANK_TRANSFER', l: 'BANK' }, { v: 'LEASE', l: 'LEASE' }, { v: 'ONLINE', l: 'ONLINE' }]
                 .map(({ v, l }) => <option key={v} value={v}>{l}</option>)}
         </select>
     );
 
     const regModeSelect = () => (
-        <select value={editState?.registrationPaymentMode ?? 'CASH'} onChange={e => setEditState(prev => prev ? { ...prev, registrationPaymentMode: e.target.value } : prev)}
-            style={{ padding: '0.2rem 0.4rem', fontSize: '0.8rem', border: '1px solid var(--color-primary)', borderRadius: '4px', background: 'var(--color-bg)', color: 'var(--color-text)' }}>
+        <select className="select" value={editState?.registrationPaymentMode ?? 'CASH'} onChange={e => setEditState(prev => prev ? { ...prev, registrationPaymentMode: e.target.value } : prev)}>
             {[{ v: 'CASH', l: 'CASH' }, { v: 'BANK_TRANSFER', l: 'BANK' }]
                 .map(({ v, l }) => <option key={v} value={v}>{l}</option>)}
         </select>
@@ -355,52 +368,40 @@ export default function SalesPage() {
                                     {paginated.map((row, idx) => {
                                         const rowNum = (page - 1) * PAGE_SIZE + idx + 1;
                                         const isAdvance = row.kind === 'ADVANCE';
-                                        const isEditing = !isAdvance && editId === row.id;
                                         const rowBg = idx % 2 === 0 ? 'transparent' : 'var(--color-bg-elevated)';
                                         return (
-                                            <Fragment key={`${row.kind}-${row.id}`}>
-                                            <tr style={{ borderBottom: isEditing ? 'none' : '1px solid var(--color-border)', background: isEditing ? 'rgba(59,130,246,0.05)' : rowBg }}>
+                                            <tr key={`${row.kind}-${row.id}`} style={{ borderBottom: '1px solid var(--color-border)', background: rowBg }}>
                                                 <td style={{ ...tdS, color: 'var(--color-text-muted)', fontWeight: 600 }}>{rowNum}</td>
                                                 <td style={tdS}>{new Date(row.date).toLocaleDateString('en-PK', { day:'numeric', month:'short', year:'2-digit' })}</td>
                                                 <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{row.receiptNo ?? '—'}</td>
-                                                <td style={{ ...tdS, fontWeight: 600, minWidth: '120px' }}>{isEditing ? textInput('customerName', '120px') : (row.customerName || '—')}</td>
-                                                <td style={{ ...tdS, color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>{isEditing ? textInput('customerCnic', '110px') : (row.cnic || '—')}</td>
-                                                <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{isEditing ? textInput('customerMobile', '100px') : (row.mobile || '—')}</td>
+                                                <td style={{ ...tdS, fontWeight: 600, minWidth: '120px' }}>{row.customerName || '—'}</td>
+                                                <td style={{ ...tdS, color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>{row.cnic || '—'}</td>
+                                                <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{row.mobile || '—'}</td>
                                                 <td style={{ ...tdS, fontWeight: 600 }}>{row.model || '—'}</td>
                                                 <td style={tdS}>{row.color || '—'}</td>
                                                 <td style={{ ...tdS, fontSize: '0.75rem', fontFamily: 'monospace' }}>{row.engineNumber || '—'}</td>
                                                 <td style={{ ...tdS, fontSize: '0.75rem', fontFamily: 'monospace' }}>{row.chassisNumber || '—'}</td>
                                                 <td style={{ ...tdS, color: 'var(--color-text-muted)' }}>{row.doNumber ?? '—'}</td>
 
-                                                {/* Editable fields (Advance Booking rows are read-only here — edit via Advance Bookings) */}
-                                                <td style={tdS}>{isEditing ? modeSelect() : (
+                                                <td style={tdS}>
                                                     <span style={{ fontSize: '0.7rem', padding: '2px 6px', borderRadius: '4px', fontWeight: 700,
                                                         background: isAdvance ? 'rgba(139,92,246,0.12)' : row.paymentMode === 'CREDIT' ? 'rgba(239,68,68,0.12)' : row.paymentMode === 'CASH' ? 'rgba(16,185,129,0.12)' : 'rgba(59,130,246,0.12)',
                                                         color: isAdvance ? '#8b5cf6' : row.paymentMode === 'CREDIT' ? '#ef4444' : row.paymentMode === 'CASH' ? '#10b981' : '#3b82f6' }}
                                                         title={isAdvance ? 'Delivered from an Advance Booking' : undefined}>
                                                         {isAdvance ? '📋 ADVANCE' : row.paymentMode}
                                                     </span>
-                                                )}</td>
-                                                <td style={{ ...tdS, fontWeight: 700, color: 'var(--color-success)' }}>{isEditing ? editInput('price', '90px') : `Rs. ${row.price.toLocaleString()}`}</td>
-                                                <td style={{ ...tdS, color: '#10b981' }}>{isEditing ? editInput('receivedCash', '90px') : `Rs. ${row.cashReceived.toLocaleString()}`}</td>
-                                                <td style={{ ...tdS, color: '#3b82f6' }}>{isEditing ? editInput('bankTransferAmount', '90px') : (row.bankTransfer > 0 ? `Rs. ${row.bankTransfer.toLocaleString()}` : '—')}</td>
-                                                <td style={{ ...tdS, color: '#8b5cf6' }}>{isEditing ? editInput('registrationCost', '80px') : (row.regCost ? `Rs. ${Number(row.regCost).toLocaleString()}` : '—')}</td>
-                                                <td style={tdS}>{isEditing ? regModeSelect() : (row.regMode ?? '—')}</td>
-                                                <td style={{ ...tdS, color: row.balance > 0 ? '#ef4444' : 'var(--color-text-muted)' }}>{isEditing ? editInput('balance', '80px') : (row.balance > 0 ? `Rs. ${row.balance.toLocaleString()}` : '—')}</td>
+                                                </td>
+                                                <td style={{ ...tdS, fontWeight: 700, color: 'var(--color-success)' }}>{`Rs. ${row.price.toLocaleString()}`}</td>
+                                                <td style={{ ...tdS, color: '#10b981' }}>{`Rs. ${row.cashReceived.toLocaleString()}`}</td>
+                                                <td style={{ ...tdS, color: '#3b82f6' }}>{row.bankTransfer > 0 ? `Rs. ${row.bankTransfer.toLocaleString()}` : '—'}</td>
+                                                <td style={{ ...tdS, color: '#8b5cf6' }}>{row.regCost ? `Rs. ${Number(row.regCost).toLocaleString()}` : '—'}</td>
+                                                <td style={tdS}>{row.regMode ?? '—'}</td>
+                                                <td style={{ ...tdS, color: row.balance > 0 ? '#ef4444' : 'var(--color-text-muted)' }}>{row.balance > 0 ? `Rs. ${row.balance.toLocaleString()}` : '—'}</td>
 
                                                 <td style={{ ...tdS, minWidth: '110px' }}>
                                                     <div style={{ display: 'flex', gap: '0.3rem' }}>
                                                         {isAdvance ? (
                                                             <Link href={`/advance-bookings/${row.id}/receipt`} className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}>🖨️ Receipt</Link>
-                                                        ) : isEditing ? (
-                                                            <>
-                                                                <button className="btn btn-success" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}
-                                                                    disabled={saving === row.id} onClick={() => saveEdit(row.id)}>
-                                                                    {saving === row.id ? '⏳' : '💾 Save'}
-                                                                </button>
-                                                                <button className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}
-                                                                    onClick={cancelEdit}>✕</button>
-                                                            </>
                                                         ) : (
                                                             <>
                                                                 <button className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem' }}
@@ -411,27 +412,6 @@ export default function SalesPage() {
                                                     </div>
                                                 </td>
                                             </tr>
-                                            {isEditing && (
-                                                <tr style={{ borderBottom: '1px solid var(--color-border)', background: 'rgba(59,130,246,0.05)' }}>
-                                                    <td colSpan={19} style={{ padding: '0.5rem 0.6rem 0.75rem' }}>
-                                                        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                                                            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>
-                                                                Father/Husband Name
-                                                                {textInput('customerFatherName', '150px')}
-                                                            </label>
-                                                            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>
-                                                                Care of
-                                                                {textInput('customerCareOf', '150px')}
-                                                            </label>
-                                                            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>
-                                                                Address
-                                                                {textInput('customerAddress', '220px')}
-                                                            </label>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            )}
-                                            </Fragment>
                                         );
                                     })}
                                 </tbody>
@@ -472,6 +452,62 @@ export default function SalesPage() {
                         </div>
                     )}
                 </div>
+
+                {editId && editState && (
+                    <div
+                        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}
+                        onClick={cancelEdit}
+                    >
+                        <div
+                            className="card"
+                            style={{ width: '100%', maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem' }}
+                            onClick={e => e.stopPropagation()}
+                        >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+                                <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Edit Sale</h2>
+                                <button className="btn btn-secondary" style={{ padding: '0.3rem 0.6rem' }} onClick={cancelEdit}>✕</button>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.9rem' }}>
+                                {modalField('Customer Name', textInput('customerName'))}
+                                {modalField('CNIC', textInput('customerCnic'))}
+                                {modalField('Mobile', textInput('customerMobile'))}
+                                {modalField('Father/Husband Name', textInput('customerFatherName'))}
+                                {modalField('Care Of', textInput('customerCareOf'))}
+                                {modalField('Address', textInput('customerAddress'))}
+                            </div>
+
+                            <div style={{ borderTop: '1px solid var(--color-border)', margin: '1.1rem 0' }} />
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.9rem' }}>
+                                {modalField('Engine Number', textInput('engineNumber'))}
+                                {modalField('Chassis Number', textInput('chassisNumber'))}
+                            </div>
+                            <p style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', marginTop: '0.5rem' }}>
+                                If the number you enter already belongs to a different available bike in inventory, the sale will be automatically re-linked to that bike. Otherwise it's treated as a typo correction.
+                            </p>
+
+                            <div style={{ borderTop: '1px solid var(--color-border)', margin: '1.1rem 0' }} />
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.9rem' }}>
+                                {modalField('Payment Mode', modeSelect())}
+                                {modalField('Price', editInput('price'))}
+                                {modalField('Received Cash', editInput('receivedCash'))}
+                                {modalField('Bank Transfer', editInput('bankTransferAmount'))}
+                                {modalField('Balance', editInput('balance'))}
+                                {modalField('Registration Cost', editInput('registrationCost'))}
+                                {modalField('Registration Mode', regModeSelect())}
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '1.5rem' }}>
+                                <button className="btn btn-secondary" onClick={cancelEdit}>Cancel</button>
+                                <button className="btn btn-success" disabled={saving === editId} onClick={() => saveEdit(editId)}>
+                                    {saving === editId ? '⏳ Saving...' : '💾 Save Changes'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
         </DashboardLayout>
     );
