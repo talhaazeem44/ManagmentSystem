@@ -19,6 +19,7 @@ export async function POST(request: NextRequest) {
             paymentMode,
             bankTransferAmount,
             receiptColour,
+            gift,
         } = body;
 
         // Validate required fields
@@ -98,6 +99,7 @@ export async function POST(request: NextRequest) {
             bankTransferAmount: parsedBank,
             receiptNumber: autoReceiptNumber,
             receiptColour: receiptColour || undefined,
+            gift: gift || undefined,
         });
 
         // Update bike status

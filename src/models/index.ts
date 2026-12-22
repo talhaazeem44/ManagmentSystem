@@ -125,6 +125,7 @@ export interface ISale {
     bankTransferAmount?: number;
     receiptNumber?: string;
     receiptColour?: string;
+    gift?: string;
     payments?: IPayment[];
     createdAt?: Date;
     updatedAt?: Date;
@@ -152,6 +153,7 @@ const SaleSchema = new Schema<ISale>({
     bankTransferAmount: { type: Number, default: 0 },
     receiptNumber: { type: String },
     receiptColour: { type: String },
+    gift: { type: String },
     payments: { type: [PaymentSchema], default: [] },
 }, {
     timestamps: true

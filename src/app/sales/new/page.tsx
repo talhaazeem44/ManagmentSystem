@@ -70,6 +70,7 @@ export default function NewSalePage() {
     const [taxAmount] = useState('1000');
     const [receiptNumber, setReceiptNumber] = useState('...');
     const [receiptColour, setReceiptColour] = useState('');
+    const [gift, setGift] = useState('');
 
     // Auto-calculate balance for credit sales
     useEffect(() => {
@@ -242,6 +243,7 @@ export default function NewSalePage() {
                     bankTransferAmount: bankTransferAmount || 0,
                     receiptNumber,
                     receiptColour: receiptColour || undefined,
+                    gift: gift || undefined,
                 })
             });
 
@@ -608,6 +610,19 @@ export default function NewSalePage() {
                                     value={bankTransferAmount}
                                     onChange={(e) => setBankTransferAmount(e.target.value)}
                                     placeholder="0"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="form-row">
+                            <div className="form-group">
+                                <label className="label">🎁 Gift (optional)</label>
+                                <input
+                                    type="text"
+                                    className="input"
+                                    value={gift}
+                                    onChange={(e) => setGift(e.target.value)}
+                                    placeholder="e.g. Helmet, Shadi Gift"
                                 />
                             </div>
                         </div>

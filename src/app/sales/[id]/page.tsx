@@ -59,6 +59,7 @@ interface Sale {
     paymentMode: string;
     receiptNumber: string | null;
     receiptColour?: string | null;
+    gift?: string | null;
     payments?: Payment[];
     bike: {
         model: string;
@@ -551,6 +552,12 @@ export default function ReceiptPage() {
                                     <span className={styles.value}>
                                         {(sale.registrationPaymentMode ?? sale.paymentMode).replace('_', ' ')}
                                     </span>
+                                </div>
+                            ) : null}
+                            {sale.gift ? (
+                                <div className={styles.field}>
+                                    <span className={styles.label}>🎁 Gift:</span>
+                                    <span className={styles.value}>{sale.gift}</span>
                                 </div>
                             ) : null}
 
