@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import DashboardLayout from '@/components/DashboardLayout';
 import { useRouter } from 'next/navigation';
 import { BIKE_STANDARD_PRICES, RECEIPT_COLOURS, guessReceiptColour } from '@/lib/constants';
@@ -48,6 +48,10 @@ export default function NewSalePage() {
     const [bikeSearch, setBikeSearch] = useState('');
     const [selectedBikeId, setSelectedBikeId] = useState('');
     const [selectedBike, setSelectedBike] = useState<Bike | null>(null);
+    const [scanning, setScanning] = useState(false);
+    const [scanError, setScanError] = useState('');
+    const [scanNotice, setScanNotice] = useState('');
+    const scanImageRef = useRef<HTMLInputElement>(null);
 
     // Customer fields
     const [cnic, setCnic] = useState('');
@@ -182,6 +186,67 @@ export default function NewSalePage() {
         router.push(`/used-bikes?sell=${bike._id}`);
     };
 
+    // Lets staff point the phone camera at the engine/chassis plate instead of typing it —
+    // OCR'd via Gemini Vision, then matched against available stock the same way the manual
+    // search box does (exact match auto-selects; no exact match falls back to the search box
+    // so partial/fuzzy results and an explicit "not found" are still visible).
+    const handleScanPlate = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setScanning(true);
+        setScanError('');
+        setScanNotice('');
+
+        try {
+            let uploadFile: File = file;
+            if (file.name.toLowerCase().endsWith('.heic') || file.name.toLowerCase().endsWith('.heif')) {
+                const heic2any = (await import('heic2any')).default;
+                const converted = (await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 })) as Blob;
+                uploadFile = new File([converted], file.name.replace(/\.heic$/i, '.jpg'), { type: 'image/jpeg' });
+            }
+
+            const formData = new FormData();
+            formData.append('image', uploadFile);
+            const res = await fetch('/api/parse-bike-plate-image', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.message || 'Scan failed');
+
+            const scannedEngine = String(data.engineNumber || '').trim();
+            const scannedChassis = String(data.chassisNumber || '').trim();
+            if (!scannedEngine && !scannedChassis) {
+                setScanError('Could not read a number from that photo. Try a clearer close-up, or enter it manually.');
+                return;
+            }
+
+            const matchBike = bikes.find(b =>
+                (scannedEngine && b.engineNumber?.toLowerCase() === scannedEngine.toLowerCase()) ||
+                (scannedChassis && b.chassisNumber?.toLowerCase() === scannedChassis.toLowerCase())
+            );
+            if (matchBike) {
+                selectBikeFromSearch(matchBike);
+                setScanNotice(`✓ Scanned and matched: ${matchBike.model} - ${matchBike.color}`);
+                return;
+            }
+
+            const matchUsed = usedBikes.find(b =>
+                (scannedEngine && b.engineNumber?.toLowerCase() === scannedEngine.toLowerCase()) ||
+                (scannedChassis && b.chassisNumber?.toLowerCase() === scannedChassis.toLowerCase())
+            );
+            if (matchUsed) {
+                goToUsedBikeSale(matchUsed);
+                return;
+            }
+
+            setBikeSearch(scannedEngine || scannedChassis);
+            setScanError(`Scanned "${scannedEngine || scannedChassis}" — no exact match in available stock. Check the list below or enter manually.`);
+        } catch (err: any) {
+            setScanError(`Error: ${err.message || err}`);
+        } finally {
+            setScanning(false);
+            if (scanImageRef.current) scanImageRef.current.value = '';
+        }
+    };
+
     // When DO filter changes, reset bike selection if it no longer matches
     useEffect(() => {
         if (doFilter && selectedBike && selectedBike.deliveryOrder?.doNumber !== doFilter) {
@@ -279,13 +344,28 @@ export default function NewSalePage() {
 
                         <div className="form-group" style={{ position: 'relative', marginBottom: 'var(--spacing-lg)' }}>
                             <label className="label">Search by Engine / Chassis Number</label>
-                            <input
-                                type="text"
-                                className="input"
-                                placeholder="Type engine or chassis number..."
-                                value={bikeSearch}
-                                onChange={(e) => setBikeSearch(e.target.value)}
-                            />
+                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                <input
+                                    type="text"
+                                    className="input"
+                                    placeholder="Type engine or chassis number..."
+                                    value={bikeSearch}
+                                    onChange={(e) => setBikeSearch(e.target.value)}
+                                    style={{ flex: 1 }}
+                                />
+                                <input ref={scanImageRef} type="file" accept="image/*,.heic,.heif" capture="environment"
+                                    onChange={handleScanPlate} style={{ display: 'none' }} id="scan-plate-upload" />
+                                <label htmlFor="scan-plate-upload" className="btn btn-secondary"
+                                    style={{ cursor: scanning ? 'not-allowed' : 'pointer', opacity: scanning ? 0.7 : 1, whiteSpace: 'nowrap' }}>
+                                    {scanning ? '⏳ Scanning...' : '📷 Scan Plate'}
+                                </label>
+                            </div>
+                            {scanNotice && (
+                                <p style={{ fontSize: '0.75rem', color: 'var(--color-success)', marginTop: '0.4rem' }}>{scanNotice}</p>
+                            )}
+                            {scanError && (
+                                <p style={{ fontSize: '0.75rem', color: '#ef4444', marginTop: '0.4rem' }}>⚠️ {scanError}</p>
+                            )}
                             {(searchMatches.length > 0 || usedBikeSearchMatches.length > 0) && (
                                 <div style={{
                                     position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 10,
