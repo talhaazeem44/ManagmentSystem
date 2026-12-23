@@ -121,6 +121,7 @@ interface CreditSale {
 }
 
 interface CashBreakdownItem {
+    saleDate?: string;
     bikeModel: string; paymentMode: string; price: number; balance?: number;
     receivedCash: number; bankTransferAmount: number; counted: number;
     bikeProfit: number; regProfit: number; totalProfit: number;
@@ -160,7 +161,24 @@ interface CashDeposit {
     _id: string;
     amount: number;
     collectedAt: string;
+    note?: string;
 }
+
+// A row/record, or a bank-deposit marker, laid into the same chronological timeline — lets
+// staff see exactly which sales happened before vs. after a given "Deposit to Bank" click
+// directly inside the breakdown they're already reading, instead of cross-checking elsewhere.
+type TimelineEntry<T> =
+    | { kind: 'ITEM'; item: T; date: string }
+    | { kind: 'DEPOSIT'; deposit: CashDeposit; date: string };
+
+function mergeTimeline<T>(items: T[], getDate: (item: T) => string, deposits: CashDeposit[]): TimelineEntry<T>[] {
+    return [
+        ...items.map((item): TimelineEntry<T> => ({ kind: 'ITEM', item, date: getDate(item) })),
+        ...deposits.map((deposit): TimelineEntry<T> => ({ kind: 'DEPOSIT', deposit, date: deposit.collectedAt })),
+    ].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+}
+
+const fmtTime = (d: string | Date) => new Date(d).toLocaleTimeString('en-PK', { hour: 'numeric', minute: '2-digit' });
 
 
 export default function DashboardPage() {
@@ -169,6 +187,7 @@ export default function DashboardPage() {
     const [stats, setStats] = useState<Stats | null>(null);
     const [sinceStats, setSinceStats] = useState<Stats['range'] | null>(null);
     const [lastDeposit, setLastDeposit] = useState<CashDeposit | null>(null);
+    const [allDeposits, setAllDeposits] = useState<CashDeposit[]>([]);
     const [depositing, setDepositing] = useState(false);
     const [manualCash, setManualCash] = useState('');
     const [loading, setLoading] = useState(true);
@@ -356,6 +375,7 @@ export default function DashboardPage() {
 
             const colData = cashColRes.ok ? await cashColRes.json() : { last: null };
             setLastDeposit(colData.last);
+            setAllDeposits(colData.all || []);
 
             // If no deposit has ever been recorded, "Cash in Hand" must still cover every
             // uncollected day (e.g. a credit payment recorded yesterday) — not just today,
@@ -438,6 +458,15 @@ export default function DashboardPage() {
 
     const rs = stats?.range;
     const totalOutstanding = stats?.creditSales?.reduce((s, c) => s + c.balance, 0) ?? 0;
+
+    const todayRangeStart = new Date(); todayRangeStart.setHours(0, 0, 0, 0);
+    const todayRangeEnd = new Date(); todayRangeEnd.setHours(23, 59, 59, 999);
+    const yesterdayRangeStart = new Date(todayRangeStart); yesterdayRangeStart.setDate(yesterdayRangeStart.getDate() - 1);
+    const yesterdayRangeEnd = new Date(todayRangeEnd); yesterdayRangeEnd.setDate(yesterdayRangeEnd.getDate() - 1);
+    const depositsInRange = (start: Date, end: Date) => allDeposits.filter(d => {
+        const t = new Date(d.collectedAt);
+        return t >= start && t <= end;
+    });
 
     return (
         <DashboardLayout>
@@ -1345,9 +1374,9 @@ export default function DashboardPage() {
 
                 {/* ── Cash Breakdown Tables ── */}
                 {[
-                    { label: 'Today', data: stats?.cashBreakdown, show: showBreakdown, toggle: () => setShowBreakdown(p => !p) },
-                    { label: 'Yesterday', data: yesterdayStats?.cashBreakdown, show: showYesterdayBreakdown, toggle: () => setShowYesterdayBreakdown(p => !p) },
-                ].map(({ label, data, show, toggle }) => (data?.length ?? 0) > 0 && (
+                    { label: 'Today', data: stats?.cashBreakdown, show: showBreakdown, toggle: () => setShowBreakdown(p => !p), rangeStart: todayRangeStart, rangeEnd: todayRangeEnd },
+                    { label: 'Yesterday', data: yesterdayStats?.cashBreakdown, show: showYesterdayBreakdown, toggle: () => setShowYesterdayBreakdown(p => !p), rangeStart: yesterdayRangeStart, rangeEnd: yesterdayRangeEnd },
+                ].map(({ label, data, show, toggle, rangeStart, rangeEnd }) => (data?.length ?? 0) > 0 && (
                     <div key={label} className="card" style={{ marginBottom: '1.25rem', padding: '1rem' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: show ? '0.75rem' : 0 }}>
                             <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
@@ -1357,26 +1386,44 @@ export default function DashboardPage() {
                                 {show ? 'Hide ▲' : 'Show ▼'}
                             </button>
                         </div>
-                        {show && (
+                        {show && (() => {
+                            const timeline = mergeTimeline(data!, r => r.saleDate || '', depositsInRange(rangeStart, rangeEnd));
+                            let itemRank = 0;
+                            return (
                             <div style={{ overflowX: 'auto' }}>
                                 <table style={{ width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                                     <thead>
                                         <tr style={{ background: 'var(--color-bg-elevated)' }}>
-                                            {['#', 'Party / Buyer', 'Model', 'Qty', 'Mode', 'Sale Price', 'Std Price', 'Rcvd Cash', 'Bank Xfer', 'Base Margin', 'Adj.', 'Bike Profit', 'Reg Profit', 'Total Profit'].map(h => (
+                                            {['#', 'Time', 'Party / Buyer', 'Model', 'Qty', 'Mode', 'Sale Price', 'Std Price', 'Rcvd Cash', 'Bank Xfer', 'Base Margin', 'Adj.', 'Bike Profit', 'Reg Profit', 'Total Profit'].map(h => (
                                                 <th key={h} style={{ padding: '0.4rem 0.6rem', textAlign: h === 'Party / Buyer' ? 'left' : 'right', fontWeight: 700, color: 'var(--color-text-muted)', whiteSpace: 'nowrap', borderBottom: '1px solid var(--color-border)' }}>{h}</th>
                                             ))}
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {data!.map((row, i) => {
+                                        {timeline.map((entry, idx) => {
+                                            if (entry.kind === 'DEPOSIT') {
+                                                const { deposit } = entry;
+                                                return (
+                                                    <tr key={`deposit-${deposit._id}`} style={{ background: 'rgba(245,158,11,0.14)' }}>
+                                                        <td colSpan={15} style={{ padding: '0.5rem 0.6rem', textAlign: 'center', fontWeight: 700, fontSize: '0.75rem', color: '#b45309', borderTop: '2px solid #f59e0b', borderBottom: '2px solid #f59e0b' }}>
+                                                            🏦 Deposited to Bank — Rs. {deposit.amount.toLocaleString()} · {fmtTime(deposit.collectedAt)}
+                                                            {deposit.note ? ` — ${deposit.note}` : ''}
+                                                            <span style={{ fontWeight: 400, marginLeft: '0.5rem', color: '#92400e' }}>(↑ above = already deposited · ↓ below = after this deposit)</span>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            }
+                                            const row = entry.item;
+                                            const i = itemRank++;
                                             const effectiveReceived = row.paymentMode === 'CREDIT' ? (row.receivedCash ?? 0) + (row.bankTransferAmount ?? 0) + (row.balance ?? 0) : (row.receivedCash ?? 0) + (row.bankTransferAmount ?? 0);
                                             const extra = row.paymentMode === 'KHATA' || row.paymentMode === 'ADVANCE'
                                                 ? 0
                                                 : effectiveReceived - (row.standardPrice ?? 0);
                                             const isBankRow = (row.bankTransferAmount ?? 0) > 0;
                                             return (
-                                                <tr key={i} style={{ borderBottom: '1px solid var(--color-border)', background: isBankRow ? 'rgba(59,130,246,0.07)' : row.paymentMode === 'KHATA' ? 'rgba(139,92,246,0.04)' : i % 2 === 0 ? 'transparent' : 'var(--color-bg-elevated)' }}>
+                                                <tr key={idx} style={{ borderBottom: '1px solid var(--color-border)', background: isBankRow ? 'rgba(59,130,246,0.07)' : row.paymentMode === 'KHATA' ? 'rgba(139,92,246,0.04)' : i % 2 === 0 ? 'transparent' : 'var(--color-bg-elevated)' }}>
                                                     <td style={{ padding: '0.4rem 0.6rem', textAlign: 'right', color: 'var(--color-text-muted)' }}>{i + 1}</td>
+                                                    <td style={{ padding: '0.4rem 0.6rem', textAlign: 'right', color: 'var(--color-text-muted)', fontSize: '0.72rem' }}>{row.saleDate ? fmtTime(row.saleDate) : '—'}</td>
                                                     <td style={{ padding: '0.4rem 0.6rem', textAlign: 'left', fontWeight: 600, whiteSpace: 'nowrap' }}>{row.buyerName || '—'}{isBankRow && <span title="Includes bank transfer" style={{ marginLeft: '0.3rem' }}>🏦</span>}</td>
                                                     <td style={{ padding: '0.4rem 0.6rem', textAlign: 'right', fontWeight: 600 }}>{row.bikeModel}</td>
                                                     <td style={{ padding: '0.4rem 0.6rem', textAlign: 'right', color: 'var(--color-text-muted)' }}>{row.quantity ?? 1}</td>
@@ -1406,7 +1453,7 @@ export default function DashboardPage() {
                                     </tbody>
                                     <tfoot>
                                         <tr style={{ borderTop: '2px solid var(--color-border)', fontWeight: 700, background: 'var(--color-bg-elevated)' }}>
-                                            <td colSpan={7} style={{ padding: '0.5rem 0.6rem', textAlign: 'right', fontSize: '0.8rem' }}>TOTALS</td>
+                                            <td colSpan={8} style={{ padding: '0.5rem 0.6rem', textAlign: 'right', fontSize: '0.8rem' }}>TOTALS</td>
                                             <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', color: '#10b981' }}>{data!.reduce((s, r) => s + r.receivedCash, 0).toLocaleString()}</td>
                                             <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', color: '#3b82f6' }}>{data!.reduce((s, r) => s + r.bankTransferAmount, 0).toLocaleString()}</td>
                                             <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right' }}>{data!.reduce((s, r) => s + r.baseMargin, 0).toLocaleString()}</td>
@@ -1418,7 +1465,8 @@ export default function DashboardPage() {
                                     </tfoot>
                                 </table>
                             </div>
-                        )}
+                            );
+                        })()}
                     </div>
                 ))}
 
@@ -1465,9 +1513,25 @@ export default function DashboardPage() {
                         <Loader size={140} />
                     ) : records.length === 0 ? (
                         <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>No records found</div>
-                    ) : (
+                    ) : (() => {
+                        // Scope deposit markers to whatever window of time these records actually
+                        // span (normally today, but this list can also hold a custom search result) —
+                        // not a hardcoded "today", so the markers stay correct either way.
+                        const recordTimes = records.map(r => new Date(r.saleDate).getTime());
+                        const recordsStart = new Date(Math.min(...recordTimes));
+                        const recordsEnd = new Date(Math.max(...recordTimes));
+                        const recordsTimeline = mergeTimeline(records, r => r.saleDate, depositsInRange(recordsStart, recordsEnd));
+                        return (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                            {records.map(r => (
+                            {recordsTimeline.map(entry => entry.kind === 'DEPOSIT' ? (
+                                <div key={`deposit-${entry.deposit._id}`} style={{ textAlign: 'center', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-md)', background: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.4)', fontSize: '0.75rem', fontWeight: 700, color: '#b45309' }}>
+                                    🏦 Deposited to Bank — Rs. {entry.deposit.amount.toLocaleString()} · {fmtTime(entry.deposit.collectedAt)}
+                                    {entry.deposit.note ? ` — ${entry.deposit.note}` : ''}
+                                    <span style={{ fontWeight: 400, marginLeft: '0.5rem', color: '#92400e' }}>(↑ above = already deposited · ↓ below = after this deposit)</span>
+                                </div>
+                            ) : (() => {
+                                const r = entry.item;
+                                return (
                                 <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem 0.75rem', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', background: 'var(--color-bg-elevated)', flexWrap: 'wrap', gap: '0.5rem' }}>
                                     <div style={{ flex: '1 1 180px' }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
@@ -1484,7 +1548,7 @@ export default function DashboardPage() {
                                         </div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.1rem' }}>
                                             <span>{r.bike.model} · {r.bike.color}</span>
-                                            <span>· {new Date(r.saleDate).toLocaleDateString()}</span>
+                                            <span>· {new Date(r.saleDate).toLocaleDateString()} {fmtTime(r.saleDate)}</span>
                                         </div>
                                         <div style={{ fontSize: '0.8rem', marginTop: '0.15rem', display: 'flex', gap: '0.6rem' }}>
                                             <strong>Rs. {r.price.toLocaleString()}</strong>
@@ -1499,9 +1563,11 @@ export default function DashboardPage() {
                                             onClick={() => handleDeleteSale(r.id)} disabled={isDeleting}>🗑️</button>
                                     </div>
                                 </div>
-                            ))}
+                                );
+                            })())}
                         </div>
-                    )}
+                        );
+                    })()}
                 </div>
 
             </div>

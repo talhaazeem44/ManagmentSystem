@@ -288,7 +288,7 @@ export default function SalesPage() {
     const mergedRows: MergedRow[] = [
         ...sales.map(saleToRow),
         ...deliveredBookings.map(bookingToRow),
-    ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    ].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
     const uniqueDOs = Array.from(new Set(sales.map(s => s.bike?.deliveryOrder?.doNumber).filter(Boolean)));
     const uniqueModes = Array.from(new Set(mergedRows.map(r => r.paymentMode)));
@@ -331,7 +331,7 @@ export default function SalesPage() {
     const timeline: TimelineItem[] = [
         ...filtered.map((row): TimelineItem => ({ itemType: 'ROW', row, date: row.date })),
         ...filteredDeposits.map((deposit): TimelineItem => ({ itemType: 'DEPOSIT', deposit, date: deposit.collectedAt })),
-    ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    ].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
     const totalPages = Math.max(1, Math.ceil(timeline.length / PAGE_SIZE));
     const paginated = timeline.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -444,7 +444,7 @@ export default function SalesPage() {
                                                         {new Date(deposit.collectedAt).toLocaleString('en-PK', { day: 'numeric', month: 'short', year: '2-digit', hour: 'numeric', minute: '2-digit' })}
                                                         {deposit.note ? ` — ${deposit.note}` : ''}
                                                         <span style={{ fontWeight: 400, marginLeft: '0.6rem', color: '#92400e' }}>
-                                                            (↑ sales above = after this deposit · ↓ sales below = already deposited)
+                                                            (↑ sales above = already deposited · ↓ sales below = after this deposit)
                                                         </span>
                                                     </td>
                                                 </tr>
