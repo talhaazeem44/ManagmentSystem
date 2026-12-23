@@ -155,10 +155,11 @@ export default function AdvanceBookingsPage() {
                 }),
             });
             if (res.ok) {
-                showToast('Booking added!', 'success');
+                const created: AdvanceBooking = await res.json();
+                showToast('Booking added — opening receipt...', 'success');
                 setForm(emptyForm);
                 setShowForm(false);
-                fetchBookings();
+                printBooking(created);
             } else {
                 const err = await res.json();
                 showToast(err.message, 'error');

@@ -123,6 +123,20 @@ function bookingToRow(b: DeliveredBooking): MergedRow {
     };
 }
 
+interface Deposit {
+    _id: string;
+    amount: number;
+    collectedAt: string;
+    note?: string;
+}
+
+// A sale/advance row, or a bank-deposit marker, laid into the same date-sorted timeline so
+// staff can see exactly which sales happened before vs. after a given "Deposit to Bank"
+// click without cross-checking the Dashboard separately.
+type TimelineItem =
+    | { itemType: 'ROW'; row: MergedRow; date: string }
+    | { itemType: 'DEPOSIT'; deposit: Deposit; date: string };
+
 interface EditState {
     price: string;
     engineNumber: string;
@@ -152,6 +166,7 @@ const tdS: React.CSSProperties = { padding: '0.4rem 0.6rem', fontSize: '0.82rem'
 export default function SalesPage() {
     const [sales, setSales] = useState<Sale[]>([]);
     const [deliveredBookings, setDeliveredBookings] = useState<DeliveredBooking[]>([]);
+    const [deposits, setDeposits] = useState<Deposit[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState<string | null>(null);
     const [editId, setEditId] = useState<string | null>(null);
@@ -166,7 +181,7 @@ export default function SalesPage() {
     const [page, setPage] = useState(1);
     const PAGE_SIZE = 25;
 
-    useEffect(() => { fetchSales(); fetchDeliveredBookings(); }, []);
+    useEffect(() => { fetchSales(); fetchDeliveredBookings(); fetchDeposits(); }, []);
 
     const fetchSales = async () => {
         setLoading(true);
@@ -184,6 +199,16 @@ export default function SalesPage() {
                 setDeliveredBookings(all.filter(b => b.status === 'DELIVERED'));
             }
         } catch { /* non-fatal — the page still works with sales alone */ }
+    };
+
+    const fetchDeposits = async () => {
+        try {
+            const res = await fetch('/api/cash-collections');
+            if (res.ok) {
+                const data = await res.json();
+                setDeposits(data.all || []);
+            }
+        } catch { /* non-fatal — deposit markers are a visual aid, not required */ }
     };
 
     const startEdit = (sale: Sale) => {
@@ -272,8 +297,31 @@ export default function SalesPage() {
     });
 
     const totalRevenue = filtered.reduce((sum, r) => sum + r.price, 0);
-    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+    // Deposits only make sense scoped to whatever date window is already being viewed —
+    // the other filters (DO/payment mode/search) are about individual sales, not a bank
+    // deposit, so they don't apply here.
+    const filteredDeposits = deposits.filter(d => {
+        if (startDate && new Date(d.collectedAt) < new Date(startDate)) return false;
+        if (endDate) { const e = new Date(endDate); e.setHours(23, 59, 59, 999); if (new Date(d.collectedAt) > e) return false; }
+        return true;
+    });
+
+    // Row numbers (#) should stay stable and reflect only real sale/advance records,
+    // regardless of where a deposit marker happens to land in the merged timeline below.
+    const rowRank = new Map<string, number>();
+    filtered.forEach((r, i) => rowRank.set(`${r.kind}-${r.id}`, i + 1));
+
+    // Merge rows and deposit markers into one date-sorted timeline so a deposit appears in
+    // exactly the right place relative to the sales around it — sales listed above a deposit
+    // line happened after it (not yet banked), sales below were already covered by it.
+    const timeline: TimelineItem[] = [
+        ...filtered.map((row): TimelineItem => ({ itemType: 'ROW', row, date: row.date })),
+        ...filteredDeposits.map((deposit): TimelineItem => ({ itemType: 'DEPOSIT', deposit, date: deposit.collectedAt })),
+    ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    const totalPages = Math.max(1, Math.ceil(timeline.length / PAGE_SIZE));
+    const paginated = timeline.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
     const modalField = (labelText: string, child: React.ReactNode) => (
         <label style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
@@ -365,8 +413,28 @@ export default function SalesPage() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {paginated.map((row, idx) => {
-                                        const rowNum = (page - 1) * PAGE_SIZE + idx + 1;
+                                    {paginated.map((item, idx) => {
+                                        if (item.itemType === 'DEPOSIT') {
+                                            const { deposit } = item;
+                                            return (
+                                                <tr key={`deposit-${deposit._id}`} style={{ background: 'rgba(245,158,11,0.14)' }}>
+                                                    <td colSpan={19} style={{
+                                                        padding: '0.55rem 0.75rem', textAlign: 'center', fontWeight: 700,
+                                                        fontSize: '0.78rem', color: '#b45309',
+                                                        borderTop: '2px solid #f59e0b', borderBottom: '2px solid #f59e0b',
+                                                    }}>
+                                                        🏦 Deposited to Bank — Rs. {deposit.amount.toLocaleString()} ·{' '}
+                                                        {new Date(deposit.collectedAt).toLocaleString('en-PK', { day: 'numeric', month: 'short', year: '2-digit', hour: 'numeric', minute: '2-digit' })}
+                                                        {deposit.note ? ` — ${deposit.note}` : ''}
+                                                        <span style={{ fontWeight: 400, marginLeft: '0.6rem', color: '#92400e' }}>
+                                                            (↑ sales above = after this deposit · ↓ sales below = already deposited)
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        }
+                                        const row = item.row;
+                                        const rowNum = rowRank.get(`${row.kind}-${row.id}`) ?? 0;
                                         const isAdvance = row.kind === 'ADVANCE';
                                         const rowBg = idx % 2 === 0 ? 'transparent' : 'var(--color-bg-elevated)';
                                         return (
