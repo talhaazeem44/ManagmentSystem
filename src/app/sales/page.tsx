@@ -4,6 +4,16 @@ import { useEffect, useState } from 'react';
 import DashboardLayout from '@/components/DashboardLayout';
 import Link from 'next/link';
 import Loader from '@/components/Loader';
+import { todayDateInputValue } from '@/lib/dates';
+
+// Pure calendar-day arithmetic on a "YYYY-MM-DD" string — no timezone conversion needed
+// since todayDateInputValue() already anchors "today" to Pakistan time.
+function shiftDateStr(dateStr: string, days: number): string {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCDate(dt.getUTCDate() + days);
+    return dt.toISOString().slice(0, 10);
+}
 
 interface Sale {
     id: string;
@@ -232,6 +242,9 @@ export default function SalesPage() {
         });
     };
 
+    const showToday = () => { const t = todayDateInputValue(); setStartDate(t); setEndDate(t); setPage(1); };
+    const showYesterday = () => { const y = shiftDateStr(todayDateInputValue(), -1); setStartDate(y); setEndDate(y); setPage(1); };
+
     const cancelEdit = () => { setEditId(null); setEditState(null); };
 
     const saveEdit = async (id: string) => {
@@ -393,6 +406,10 @@ export default function SalesPage() {
                             onClick={() => { setDoFilter('ALL'); setPaymentFilter('ALL'); setSearchQuery(''); setStartDate(''); setEndDate(''); setPage(1); }}>
                             🔄 Clear
                         </button>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        <button className="btn btn-secondary" style={{ fontSize: '0.8rem' }} onClick={showToday}>📅 Today</button>
+                        <button className="btn btn-secondary" style={{ fontSize: '0.8rem' }} onClick={showYesterday}>📅 Yesterday</button>
                     </div>
                 </div>
 
